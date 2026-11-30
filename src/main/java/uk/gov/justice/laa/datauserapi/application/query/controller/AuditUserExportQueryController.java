@@ -40,7 +40,7 @@ public class AuditUserExportQueryController {
 
     private static final String TEXT_CSV_VALUE = "text/csv";
     private static final DateTimeFormatter FILENAME_TIMESTAMP_FORMAT =
-            DateTimeFormatter.ofPattern("yyyy-MM-dd_HHmm").withZone(ZoneOffset.UTC);
+            DateTimeFormatter.ofPattern("yyyy-MM-dd_HHmm'Z'").withZone(ZoneOffset.UTC);
 
     private final ExportAuditUsersHandler handler;
     private final Clock clock;
@@ -77,6 +77,6 @@ public class AuditUserExportQueryController {
 
     private String buildFilename(String scope) {
         String timestamp = FILENAME_TIMESTAMP_FORMAT.format(Instant.now(clock));
-        return "user-access-audit_" + scope + "_" + timestamp + "_UTC.csv";
+        return "user-access-audit_" + scope + "_" + timestamp + ".csv";
     }
 }

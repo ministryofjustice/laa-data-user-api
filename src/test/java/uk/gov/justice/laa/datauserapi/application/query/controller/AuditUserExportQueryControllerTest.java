@@ -50,7 +50,7 @@ class AuditUserExportQueryControllerTest {
 
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
         assertThat(response.getHeaders().getContentDisposition().getFilename())
-                .isEqualTo("user-access-audit_FIRM001_2024-03-15_1432_UTC.csv");
+                .isEqualTo("user-access-audit_FIRM001_2024-03-15_1432Z.csv");
         assertThat(response.getHeaders().getFirst("Content-Type")).isEqualTo("text/csv");
 
         ByteArrayOutputStream out = new ByteArrayOutputStream();
@@ -70,7 +70,7 @@ class AuditUserExportQueryControllerTest {
         ResponseEntity<StreamingResponseBody> response = controller.exportAuditUsers(criteria, actor);
 
         assertThat(response.getHeaders().getContentDisposition().getFilename())
-                .isEqualTo("user-access-audit_INTERNAL_2024-03-15_1432_UTC.csv");
+                .isEqualTo("user-access-audit_INTERNAL_2024-03-15_1432Z.csv");
     }
 
     @Test

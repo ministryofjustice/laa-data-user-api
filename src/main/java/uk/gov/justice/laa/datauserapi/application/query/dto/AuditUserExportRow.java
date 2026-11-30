@@ -1,7 +1,6 @@
 package uk.gov.justice.laa.datauserapi.application.query.dto;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
-import com.fasterxml.jackson.annotation.JsonPropertyOrder;
 
 /**
  * A single row of the User Access Audit CSV export.
@@ -10,37 +9,33 @@ import com.fasterxml.jackson.annotation.JsonPropertyOrder;
  * not change without a corresponding spec/AC change: {@code Name, Email, Firm name, Firm ID,
  * Multi-firm, Provider Admin, App Access, SiLAS Account Status, Roles Assigned}.
  */
-@JsonPropertyOrder({
-    "Name", "Email", "Firm name", "Firm ID", "Multi-firm", "Provider Admin",
-    "App Access", "SiLAS Account Status", "Roles Assigned"
-})
 public record AuditUserExportRow(
 
-        @JsonProperty("Name")
+        @JsonProperty(value = "Name", index = 0)
         String name,
 
-        @JsonProperty("Email")
+        @JsonProperty(value = "Email", index = 1)
         String email,
 
-        @JsonProperty("Firm name")
+        @JsonProperty(value = "Firm name", index = 2)
         String firmName,
 
-        @JsonProperty("Firm ID")
+        @JsonProperty(value = "Firm ID", index = 3)
         String firmId,
 
-        @JsonProperty("Multi-firm")
+        @JsonProperty(value = "Multi-firm", index = 4)
         String multiFirm,
 
-        @JsonProperty("Provider Admin")
+        @JsonProperty(value = "Provider Admin", index = 5)
         String providerAdmin,
 
-        @JsonProperty("App Access")
+        @JsonProperty(value = "App Access", index = 6)
         String appAccess,
 
-        @JsonProperty("SiLAS Account Status")
+        @JsonProperty(value = "SiLAS Account Status", index = 7)
         String silasAccountStatus,
 
-        @JsonProperty("Roles Assigned")
+        @JsonProperty(value = "Roles Assigned", index = 8)
         String rolesAssigned
 ) {
 }

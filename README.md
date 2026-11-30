@@ -113,10 +113,10 @@ rendered as `Yes`/`No`; `Provider Admin` is `Yes` when the profile holds an auth
 (currently `FIRM_USER_MANAGER`); `App Access` and `Roles Assigned` list every distinct app name / role name on the
 profile (not just those matching the request filters), alphabetically sorted and comma-joined. A request matching
 no profiles returns `200` with a header-only CSV. The response is streamed (`text/csv`) with `Content-Disposition`
-`user-access-audit_<FirmID>_<yyyy-MM-dd>_<HHmm>_UTC.csv` for a firm export or
-`user-access-audit_INTERNAL_<yyyy-MM-dd>_<HHmm>_UTC.csv` for an INTERNAL-only export, using the UTC
-`auditExportClock` bean. Only export start metadata (actor, scope) is logged; CSV content is
-never logged.
+`user-access-audit_<FirmID>_<yyyy-MM-dd>_<HHmm>Z.csv` for a firm export or
+`user-access-audit_INTERNAL_<yyyy-MM-dd>_<HHmm>Z.csv` for an INTERNAL-only export, using the UTC
+`auditExportClock` bean (the trailing `Z` marks the timestamp as UTC). Only export start metadata
+(actor, scope) is logged; CSV content is never logged.
 
 CSV construction for every export (not just audit) is centralised in `service.csv.CsvExportWriter`, a single
 reusable, injectable component wrapping one configured `CsvMapper`. Column order, header text and per-column

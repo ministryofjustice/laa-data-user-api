@@ -12,6 +12,8 @@ import org.springframework.stereotype.Component;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Supplier;
 
 /**
@@ -34,22 +36,27 @@ public class CsvExportWriter {
             .addModule(new SimpleModule().addSerializer(String.class, new FormulaInjectionGuard()))
             .build();
 
+    private final Map<Class<?>, CsvSchema> schemas = new ConcurrentHashMap<>();
+
     public <T> void write(OutputStream outputStream, Class<T> rowType, List<T> rows) throws IOException {
-        CsvSchema schema = csvMapper.schemaFor(rowType).withHeader().withLineSeparator("\n");
-        try (var sequenceWriter = csvMapper.writer(schema).writeValues(outputStream)) {
+        try (var sequenceWriter = csvMapper.writer(schemaFor(rowType)).writeValues(outputStream)) {
             sequenceWriter.writeAll(rows);
         }
     }
 
     public <T> void writeBatches(OutputStream outputStream, Class<T> rowType, Supplier<List<T>> batchSupplier)
             throws IOException {
-        CsvSchema schema = csvMapper.schemaFor(rowType).withHeader().withLineSeparator("\n");
-        try (var sequenceWriter = csvMapper.writer(schema).writeValues(outputStream)) {
+        try (var sequenceWriter = csvMapper.writer(schemaFor(rowType)).writeValues(outputStream)) {
             List<T> batch;
             while ((batch = batchSupplier.get()) != null) {
                 sequenceWriter.writeAll(batch);
             }
         }
+    }
+
+    private CsvSchema schemaFor(Class<?> rowType) {
+        return schemas.computeIfAbsent(rowType, type ->
+                csvMapper.schemaFor(type).withHeader().withLineSeparator("\n"));
     }
 
     /**

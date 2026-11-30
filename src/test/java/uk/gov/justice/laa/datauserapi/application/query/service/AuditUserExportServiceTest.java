@@ -9,16 +9,22 @@ import uk.gov.justice.laa.datauserapi.application.query.dto.AuditUserExportRow;
 import uk.gov.justice.laa.datauserapi.application.query.shared.repository.AuditUserExportBatchReader;
 import uk.gov.justice.laa.datauserapi.contracts.domain.UserType;
 import uk.gov.justice.laa.datauserapi.contracts.dto.AuditUserExportCriteria;
+import uk.gov.justice.laa.datauserapi.exception.AuditExportException;
 import uk.gov.justice.laa.datauserapi.service.csv.CsvExportWriter;
 
 import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
@@ -109,6 +115,22 @@ class AuditUserExportServiceTest {
         verify(batchReader).readBatch(CRITERIA, null, BATCH_SIZE);
         verify(batchReader).readBatch(CRITERIA, firstId, BATCH_SIZE);
         verifyNoMoreInteractions(batchReader);
+    }
+
+    @Test
+    void export_wrapsWriterIoExceptionInAuditExportExceptionPreservingCause() throws Exception {
+        CsvExportWriter failingWriter = mock(CsvExportWriter.class);
+        IOException cause = new IOException("client disconnected");
+        doThrow(cause).when(failingWriter)
+                .writeBatches(any(), eq(AuditUserExportRow.class), any());
+        AuditUserExportService failingService = new AuditUserExportService(batchReader, failingWriter);
+
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+
+        assertThatThrownBy(() -> failingService.export(CRITERIA, out))
+                .isInstanceOf(AuditExportException.class)
+                .hasMessage("Failed to write audit user CSV export")
+                .hasCause(cause);
     }
 
     private static List<AuditUserExportRow> fullBatchOf(AuditUserExportRow row) {
