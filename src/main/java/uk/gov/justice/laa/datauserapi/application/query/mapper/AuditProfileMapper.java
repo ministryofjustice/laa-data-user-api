@@ -2,6 +2,7 @@ package uk.gov.justice.laa.datauserapi.application.query.mapper;
 
 import org.springframework.stereotype.Component;
 import uk.gov.justice.laa.datauserapi.application.query.dto.AuditAccountRow;
+import uk.gov.justice.laa.datauserapi.contracts.response.UserProfileDetailView;
 import uk.gov.justice.laa.datauserapi.dto.AppDto;
 import uk.gov.justice.laa.datauserapi.dto.AppRoleDto;
 import uk.gov.justice.laa.datauserapi.dto.EntraUserDto;
@@ -27,6 +28,12 @@ import java.util.stream.Collectors;
 @Component
 public class AuditProfileMapper {
 
+    private final UserViewMapper userViewMapper;
+
+    public AuditProfileMapper(UserViewMapper userViewMapper) {
+        this.userViewMapper = userViewMapper;
+    }
+
     public EntraUserDto toAccountDto(AuditAccountRow account) {
         return EntraUserDto.builder()
                 .entraOid(account.entraOid())
@@ -44,11 +51,20 @@ public class AuditProfileMapper {
                 .build();
     }
 
-    /** Maps the loaded profiles in the order of {@code orderedIds}; the details query itself returns no set order. */
-    public List<UserProfileDto> toOrderedProfileDtos(List<UserProfile> profiles, List<UUID> orderedIds) {
+    /**
+     * Maps the loaded profiles to detail views in the order of {@code orderedIds}; the details query itself returns
+     * no set order.
+     */
+    public List<UserProfileDetailView> toOrderedProfileDetailViews(EntraUserDto account, List<UserProfile> profiles,
+                                                                   List<UUID> orderedIds) {
         Map<UUID, UserProfile> byId = profiles.stream()
                 .collect(Collectors.toMap(UserProfile::getId, Function.identity()));
-        return orderedIds.stream().map(byId::get).filter(Objects::nonNull).map(this::toProfileDto).toList();
+        return orderedIds.stream()
+                .map(byId::get)
+                .filter(Objects::nonNull)
+                .map(this::toProfileDto)
+                .map(profile -> userViewMapper.mapToProfileDetailView(account, profile))
+                .toList();
     }
 
     private UserProfileDto toProfileDto(UserProfile profile) {

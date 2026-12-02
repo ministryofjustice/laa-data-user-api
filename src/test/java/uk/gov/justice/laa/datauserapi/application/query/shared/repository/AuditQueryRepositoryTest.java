@@ -31,6 +31,7 @@ import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
 import jakarta.persistence.EntityManagerFactory;
+import uk.gov.justice.laa.datauserapi.application.query.dto.AuditActorRow;
 import uk.gov.justice.laa.datauserapi.application.query.dto.AuditStatusHistoryRow;
 import uk.gov.justice.laa.datauserapi.application.query.dto.DeletedUserAuditRow;
 import uk.gov.justice.laa.datauserapi.contracts.domain.UserAccountAuditStatus;
@@ -122,14 +123,21 @@ class AuditQueryRepositoryTest {
     }
 
     @Test
-    void deletedByIsTheDeletingActorsEntraObjectIdWhenTheActorStillExists() {
+    void deletedByIsReturnedAsStored() {
         insertDeleted("external@example.test", BASE);
         jdbc.update("UPDATE user_account_status_audit SET status_changed_by = ?", USER_ID.toString());
 
         DeletedUserAuditRow row = repository.findDeletedUsers("%", PageRequest.of(0, 20))
                 .getContent().getFirst();
 
-        assertThat(row.deletedBy()).isEqualTo(USER_OID);
+        assertThat(row.deletedBy()).isEqualTo(USER_ID.toString());
+    }
+
+    @Test
+    void actorOidsAreResolvedFromEntraUserIdsAndUnknownIdsAreOmitted() {
+        List<AuditActorRow> actors = repository.findActorOids(List.of(USER_ID, UUID.randomUUID()));
+
+        assertThat(actors).containsExactly(new AuditActorRow(USER_ID, USER_OID));
     }
 
     @Test

@@ -556,8 +556,10 @@ paths:
         - $ref: '#/components/parameters/Size'
         - name: email_query
           in: query
+          description: Case-insensitive "contains" match on the deleted user's email address.
           schema:
             type: string
+            maxLength: 255
       responses:
         '200':
           description: Deleted users page
@@ -2130,7 +2132,7 @@ components:
     DeletedUserAuditView:
       type: object
       description: Read model of deleted users for audit purposes
-      required: [ email, deletedBy, deletedDate, deleteReasonLabel ]
+      required: [ email, deletedBy, deletedDate ]
       properties:
         userEntraObjectId:
           type: string

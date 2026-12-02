@@ -71,8 +71,9 @@ class AuditUserDetailServiceTest {
     @BeforeEach
     void setUp() {
         service = new AuditUserDetailService(accessRepository, auditRepository,
-                new CanViewAuditUserPolicy(new CanViewAccountPolicy()), new UserAccountVisibilityContextFactory(),
-                new CanViewProfilePolicy(), new AuditProfileMapper(), userViewMapper, new AuditQueryMapper());
+                new AuditAccessGuard(new CanViewAuditUserPolicy(new CanViewAccountPolicy()), new CanViewProfilePolicy(),
+                        new UserAccountVisibilityContextFactory()),
+                new AuditProfileMapper(userViewMapper), new AuditQueryMapper());
     }
 
     @Test

@@ -10,14 +10,18 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
+import uk.gov.justice.laa.datauserapi.application.query.dto.AuditActorRow;
 import uk.gov.justice.laa.datauserapi.application.query.dto.DeletedUserAuditRow;
 import uk.gov.justice.laa.datauserapi.application.query.mapper.AuditQueryMapper;
+import uk.gov.justice.laa.datauserapi.application.query.policy.CanViewProfilePolicy;
+import uk.gov.justice.laa.datauserapi.application.query.policy.DeletedUserRecordVisibility;
 import uk.gov.justice.laa.datauserapi.application.query.queryaudit.DeletedUsersAuditQuery;
 import uk.gov.justice.laa.datauserapi.application.query.shared.repository.AuditQueryRepository;
 import uk.gov.justice.laa.datauserapi.contracts.domain.DeleteUserReason;
 import uk.gov.justice.laa.datauserapi.contracts.domain.UserType;
 import uk.gov.justice.laa.datauserapi.contracts.dto.AuditDeletedUsersCriteria;
 import uk.gov.justice.laa.datauserapi.contracts.response.DeletedUserAuditPage;
+import uk.gov.justice.laa.datauserapi.contracts.response.DeletedUserAuditView;
 import uk.gov.justice.laa.datauserapi.dto.AuthenticatedAppRole;
 import uk.gov.justice.laa.datauserapi.dto.AuthenticatedEntraUser;
 import uk.gov.justice.laa.datauserapi.dto.AuthenticatedUserProfile;
@@ -31,6 +35,8 @@ import java.util.UUID;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -45,7 +51,41 @@ class DeletedUsersAuditServiceTest {
 
     @BeforeEach
     void setUp() {
-        service = new DeletedUsersAuditService(auditRepository, new AuditQueryMapper());
+        service = new DeletedUsersAuditService(auditRepository, new AuditQueryMapper(),
+                new DeletedUserRecordVisibility(new CanViewProfilePolicy()));
+    }
+
+    @Test
+    void deletedByIsResolvedToTheActorsEntraObjectIdWithOneBatchedLookup() {
+        UUID knownActor = UUID.randomUUID();
+        UUID departedActor = UUID.randomUUID();
+        LocalDateTime deleted = LocalDateTime.now();
+        when(auditRepository.findDeletedUsers(any(), any())).thenReturn(new PageImpl<>(List.of(
+                row(knownActor.toString(), deleted), row(knownActor.toString(), deleted),
+                row(departedActor.toString(), deleted), row("not-a-uuid", deleted))));
+        when(auditRepository.findActorOids(Set.of(knownActor, departedActor)))
+                .thenReturn(List.of(new AuditActorRow(knownActor, "actor-oid")));
+
+        DeletedUserAuditPage page = service.getDeletedUsers(query(null, null, null),
+                internalActor(Permission.VIEW_EXTERNAL_USER));
+
+        assertThat(page.items()).extracting(DeletedUserAuditView::deletedBy)
+                .containsExactly("actor-oid", "actor-oid", departedActor.toString(), "not-a-uuid");
+        verify(auditRepository, times(1)).findActorOids(any());
+    }
+
+    @Test
+    void noActorLookupWhenNoStoredActorIsAnId() {
+        when(auditRepository.findDeletedUsers(any(), any()))
+                .thenReturn(new PageImpl<>(List.of(row("not-a-uuid", LocalDateTime.now()))));
+
+        service.getDeletedUsers(query(null, null, null), internalActor(Permission.VIEW_EXTERNAL_USER));
+
+        verify(auditRepository, never()).findActorOids(any());
+    }
+
+    private static DeletedUserAuditRow row(String deletedBy, LocalDateTime deleted) {
+        return new DeletedUserAuditRow("Jo Bloggs", "jo@example.test", deletedBy, deleted, "LeftFirm", "Left firm");
     }
 
     @Test

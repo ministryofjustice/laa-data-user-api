@@ -10,4 +10,9 @@ public record DeletedUserAuditRow(
         LocalDateTime deletedDate,
         String deleteReasonCode,
         String deleteReasonLabel
-) {}
+) {
+
+    public DeletedUserAuditRow withDeletedBy(String actor) {
+        return new DeletedUserAuditRow(name, email, actor, deletedDate, deleteReasonCode, deleteReasonLabel);
+    }
+}
