@@ -42,6 +42,9 @@ To run the full suite of unit and integration tests:
 ./gradlew test
 ```
 
+The delete-user persistence regression test uses PostgreSQL Testcontainers to verify that deleting a user
+removes their profiles and associations while preserving other users and recording the deletion audit.
+
 ### CQRS-lite boundaries
 
 Commands and queries share a database but use separate application packages and
@@ -64,10 +67,10 @@ before the handler and its read-only transaction run. `UserProfileVisibilityPoli
 profile's facts with one lookup and the pure `CanViewProfilePolicy` applies the profile visibility rules: an
 external actor may always view their own profile, and may view other profiles in their own firm only if they hold
 `VIEW_EXTERNAL_USER`; an internal actor with `VIEW_INTERNAL_USER` may view internal profiles, and an internal
-actor with `VIEW_EXTERNAL_USER` may view external profiles. The internal rules match
-`QueryAuthorisationService.canViewProfile` (kept in step by a test). The external same-firm rule is deliberately
-stricter than the profile detail queries, which let any external actor view profiles in their own firm without a
-permission. Being internal alone is not enough: per the SiLAS roles
+actor with `VIEW_EXTERNAL_USER` may view external profiles. `CanViewProfileDetailsPolicy` and
+`CanViewProfileListPolicy` (used by the `getActiveProfile` and `getUserProfiles` queries) apply the same rule
+through the shared `ProfileVisibilityEvaluator`, so external actors need `VIEW_EXTERNAL_USER` to see same-firm
+colleagues everywhere, not just here. Being internal alone is not enough: per the SiLAS roles
 matrix, External User Manager and External User Admin are internal roles without `VIEW_INTERNAL_USER`. A missing
 profile and a profile the caller cannot view both return the same generic `403` (`application/problem+json`, detail
 "You do not possess the required scopes or permissions to perform this operation."); the `title` and `detail`
@@ -79,6 +82,22 @@ All data is selected by the requested profile ID, not by the owning account. `/a
 derived from the assigned roles; `/offices` returns every office of the profile's firm when the profile has
 unrestricted office access, otherwise only its assigned offices belonging to that firm. Results are not
 paginated and are capped at 500 roles, 100 applications and 100 offices, ordered deterministically.
+
+`POST /api/v1/commands/users/set-active-profile` requires the `user_data.admin` scope and accepts
+`userEntraObjectId` and `userProfileId`. Only an external caller linked to the requested external
+profile may switch it. The profile must belong to the requested user; a missing or inaccessible user
+or profile, or an ownership mismatch returns the same generic `403`. The operation is idempotent and
+subsequent active-profile queries return the selected profile.
+
+The app and role catalogue queries (`GET /api/v1/queries/apps`, `/apps/{appId}`, `/apps/{appId}/roles`,
+`/app-roles/{appRoleId}` and `/role-restrictions`) are read-only and require `user_data.read`. Every query message
+implements `AppCatalogueQuery` and declares `@RequiresPermission(Permission.VIEW_LAA_APP_METADATA)`, which an ArchUnit
+rule enforces. Only active applications and their roles are returned; an unknown or inactive application, or an
+unknown role, is a generic `404` and an active application with no matching roles is `200` with `items: []`. `appId`
+and `app_id` are the internal SiLAS app ID; `/apps/{appId}/roles` takes `user_type` (`INTERNAL` or `EXTERNAL`, each
+also including `BOTH` roles). `/role-restrictions` is paged (`page_number` from 0, `page_size` 1 to 100) and lists
+restrictions whose assigning and assignable roles are both in active applications; its `app_id` filter and the app
+fields of each item refer to the role being assigned. Lists are capped at 100 applications and 500 roles.
 
 Query service, handler, and controller results are checked recursively for entity
 leakage through collections, wrappers, DTO fields, and projection accessors.
@@ -137,13 +156,13 @@ scoped and fail closed if they have no firm.
 
 Other reusable command-side policies in `application.command.policy` are:
 
-| Policy                            | Capability           | Rule                                                                                                      |
-|-----------------------------------|----------------------|-----------------------------------------------------------------------------------------------------------|
-| `NotSelfTargetPolicy`             | `TargetsUser`        | The actor cannot target their own Entra account.                                                          |
-| `ExternalTargetOnlyPolicy`        | `TargetsUser`        | The target user must not be an internal user.                                                             |
+| Policy                            | Capability                                              | Rule                                                                                                                    |
+|-----------------------------------|---------------------------------------------------------|-------------------------------------------------------------------------------------------------------------------------|
+| `NotSelfTargetPolicy`             | `TargetsUser`                                           | The actor cannot target their own Entra account.                                                                        |
+| `ExternalTargetOnlyPolicy`        | `TargetsUser`                                           | The target user must not be an internal user.                                                                           |
 | `ReactivationHierarchyPolicy`     | `UserDeactivationContext` (resolved from `TargetsUser`) | The target must be deactivated, and the actor's authorization roles must permit reactivation for its deactivation type. |
-| `NotSelfProfileTargetPolicy`      | `TargetsUserProfile` | The actor cannot target a profile belonging to their own account.                                         |
-| `ExternalProfileTargetOnlyPolicy` | `TargetsUserProfile` | The target profile must not belong to an internal user.                                                   |
+| `NotSelfProfileTargetPolicy`      | `TargetsUserProfile`                                    | The actor cannot target a profile belonging to their own account.                                                       |
+| `ExternalProfileTargetOnlyPolicy` | `TargetsUserProfile`                                    | The target profile must not belong to an internal user.                                                                 |
 
 For example, `DeactivateUserCommand` requires `DISABLE_EXTERNAL_USER`, cannot target the actor,
 must target an external user, and is subject to the global
@@ -281,8 +300,8 @@ Their handlers retain message-level authorization and transaction boundaries.
 Reactivation delegates to `ReactivateUserService`; locked target loading, the hierarchy recheck,
 Tech Services, and the local update remain in one transaction. `UserSearchService` owns trusted
 search criteria and pagination preparation, and `UserAccountDetailsService` coordinates account
-retrieval. Both query services are read-only and use `QueryAuthorisationService` for active actor
-context; denied account or active-profile visibility returns a generic 403 response.
+retrieval. Both query services are read-only and are guarded via `@PolicyGuarded` (`CanSearchUsersPolicy`,
+`CanViewAccountPolicy`); denied account or active-profile visibility returns a generic 403 response.
 The lifecycle service loads and refreshes the target once per deactivation or reactivation transaction,
 invokes the outbound step using a DTO, then updates the same locked entity without another lookup.
 Reactivation still reads authorization facts before execution and rechecks the refreshed state under
@@ -291,6 +310,61 @@ Each user is processed in an independent transaction. Internal per-user outcomes
 invalid identifiers, denied access, missing users, downstream failures, rejected operations, and
 unexpected system failures; the HTTP response retains its aggregate counts. Expected failures
 are logged at `WARN`, unexpected runtime failures at `ERROR`, and remaining users still run.
+Multi-firm conversion requires both `EDIT_EXTERNAL_USER` and `CONVERT_USER_TO_MULTI_FIRM` through
+the command's `@RequiresPermission(match = ALL)` declaration. `InternalActorOnlyPolicy` requires an
+active internal actor profile; the existing self-target and external-target policies also apply.
+These checks run at the handler boundary before the write transaction opens.
+`ConvertToMultiFirmService` owns the lock-refresh-check-update sequence, including the
+already-converted conflict check under the row lock. Active-profile retrieval and profile-list filtering
+delegate to the read-only `UserProfileDetailsService`, with shared actor-context validation in
+`QueryAuthorisationService` and entity mapping confined to `UserProfileQueryMapper`.
+`RefreshSilasStatusHandler` retains scheduling-rejection handling at the submission boundary:
+rejected work returns a failure result, while unexpected submission failures propagate.
+Failures after asynchronous work starts are logged by the configured uncaught-exception handler;
+previously committed batches remain updated.
+
+### OPA lifecycle trial
+
+Deactivate and reactivate commands additionally send the actor's role and permission context and the target's
+account, firm, and deactivation facts to the OPA sidecar. OPA applies the same-firm, self-target, external-user,
+and reactivation-hierarchy rules in `opa/policies/authz/lifecycle.rego`. The existing Java RBAC checks remain
+in place during this trial; OPA is an additional enforcing gate, and an unavailable or malformed OPA response
+fails closed with HTTP 503. Only a JSON boolean `result` is accepted; strings, numbers, nulls, and
+other result types are rejected rather than coerced into authorization decisions.
+
+Enforcement can be controlled independently with `APP_AUTHORIZATION_OPA_ENABLED` and
+`APP_AUTHORIZATION_LEGACY_POLICIES_ENABLED` (or the matching `authorization.opaEnabled` and
+`authorization.legacyPoliciesEnabled` Helm values). Application and chart defaults are `true`, but GitHub
+deployments override OPA enablement with the `OPA_ENABLED` GitHub Environment variable. Set it to `true`
+to enable OPA for that environment; `false` or an unset variable disables it. Other values fail deployment.
+When both engines are enabled, both policy sets run. Disabling legacy policies skips them only for commands
+that declare an enabled OPA replacement; legacy policies remain enforced for commands without one. If OPA is
+disabled, legacy policies are automatically enabled as a fallback. Declared permissions and OAuth scope checks
+remain active whichever policy engine is enabled.
+Disabling OPA also omits the sidecar, bundle ConfigMap, bundle annotation, and OPA volumes, so Java-only
+deployments do not require a policy bundle. The GitHub Environment variable takes precedence over the Helm
+values. Older release charts without `authorization.opaEnabled` can only be deployed with OPA disabled.
+When enabled, the deployment workflow builds a bundle from the checked-out policies and passes it to Helm;
+the bundle's SHA-256 identifies its immutable ConfigMap. When disabled, it skips bundle creation and
+bundle-specific Helm arguments.
+When enabled, OPA's readiness probe checks `/health?bundles=true` on a separate diagnostic listener
+on port 8182. The pod is not Ready if OPA is unresponsive or its bundle is not ready; the policy API
+remains bound to loopback on port 8181.
+
+Locally, start OPA with the policy directory before running the API:
+
+```bash
+opa run --server --addr=127.0.0.1:8181 opa/policies
+```
+
+The `OPA_URL` environment variable can override the default `http://localhost:8181`. Policy tests run with
+`opa test opa/policies opa/tests -v`. Deployments build and publish the policy bundle to
+an environment-, image-version-, and content-addressed S3 key. The deploy workflow passes that exact reference
+and bundle to Helm; Helm stores each bundle in a versioned immutable ConfigMap, and the OPA sidecar loads it
+from a shared local volume. This keeps policy data aligned with the deployed image and allows Helm rollback to
+restore the matching bundle.
+
+### Using existing permissions and policies
 
 `ReactivationPolicyInputResolver` loads active state and the recorded deactivation type with one
 lookup after permission and global-policy checks. `ReactivationHierarchyPolicy` evaluates that
@@ -491,7 +565,9 @@ docker build -t laa-data-user-api .
 
 Pushes to `main` deploy automatically to `development` (`.github/workflows/deploy_dev.yml`), building a fresh image tagged with the commit SHA.
 
-Deploying a specific, already-tested build to `test` or `prod` is a separate, manual two-step process — the same image built for dev is promoted, nothing is rebuilt:
+To deploy the current `main` commit to `test` without creating a release, wait for its development image build to complete, then run `Deploy Main to Test` (`.github/workflows/deploy_test.yml`) from the Actions tab with the `main` branch selected. It deploys the existing SHA-tagged image and the chart and policies from that same commit; it does not rebuild the image. The run fails if the image is unavailable.
+
+Deploying a specific, already-tested release to `test` or `prod` is a separate, manual two-step process — the same image built for dev is promoted, nothing is rebuilt:
 
 1. **Cut a release** — tag a commit already on `main`:
    ```bash
@@ -531,6 +607,8 @@ The application relies on several environment variables for configuration. Below
 | `TECH_SERVICES_AZURE_CLIENT_SECRET` | The Azure AD client secret for the Tech Services API.                                                                                             | None                      | GitHub Actions secret                                              |
 | `TECH_SERVICES_TENANT_ID`           | The Azure AD tenant ID for the Tech Services API.                                                                                                 | None                      | GitHub Actions secret                                              |
 | `TECH_SERVICES_BASE_URL`            | The base URL for the Tech Services API.                                                                                                           | None                      | GitHub Actions secret                                              |
+| `OPA_URL`                           | Base URL for the local OPA sidecar used by lifecycle authorization.                                                                               | `http://localhost:8181`   | Helm value / environment variable                                  |
+| `OPA_S3_BUCKET_NAME`                | OPA policy bucket name, exposed to the API container in dev and test.                                                                              | None                      | K8s Secret `s3-bucket-opa`, key `bucket_name`                      |
 | `SLACK_WEBHOOK_URL`                 | Slack Incoming Webhook URL the `laa-data-user-api-uptime-check` CronJob posts to on a failed external health check. Not consumed by the main app. | None                      | K8s Secret `slack-alert-webhook-secret`                            |
 | `TECH_SERVICES_CALLS_ENABLED`       | Whether to enable calls to the Tech Services API.                                                                                                 | `false`                   | Not yet wired into the Helm chart (`application.yml` default only) |
 | `TECH_SERVICES_LAA_BUSINESS_UNIT`   | The business unit for the Tech Services API.                                                                                                      | `laa`                     | Not yet wired into the Helm chart (`application.yml` default only) |
@@ -538,6 +616,8 @@ The application relies on several environment variables for configuration. Below
 | `TECH_SERVICES_REQ_CONNECT_TIMEOUT` | The connect timeout for the Tech Services API.                                                                                                    | `30`                      | Not yet wired into the Helm chart (`application.yml` default only) |
 
 Note there are two distinct Azure AD app registrations in play here, each with its own credentials: the values under `AZURE_*` validate JWTs presented *to* this API (inbound), while `TECH_SERVICES_AZURE_*`/`TECH_SERVICES_TENANT_ID` authenticate this API's outbound calls *to* the Tech Services API. There's currently no `AZURE_CLIENT_SECRET` — the inbound-validation app registration only needs the tenant and client ID.
+
+The `OPA_S3_BUCKET_NAME` secret reference is enabled for dev and test via `opa.bucketSecretName`. The secret and its `bucket_name` key must exist before deploying there. Production omits the reference until its bucket is provisioned. The variable does not itself configure OPA bundle loading.
 
 > **Orphaned secret:** a Kubernetes Secret named `laa-data-user-api-azure-client-secret-k8s` also exists in the namespace,  However, nothing in this repo — chart or code — consumes it: there's no `secretKeyRef` for it in `templates/deployment.yaml`, and no `AZURE_CLIENT_SECRET` env var or `@Value` binding anywhere in the codebase (the only client secret actually read by the code is `TECH_SERVICES_AZURE_CLIENT_SECRET`, bound by `TechServicesProperties` and consumed by `TechServicesAuthConfig`).
 </details>
@@ -655,11 +735,11 @@ gpr.token=your-classic-token-with-read:packages-scope
 
 ### Versioning policy
 
-| Change type | Version bump | Example |
-|---|---|---|
-| Bug fix, no API surface change | Patch | `1.0.0` → `1.0.1` |
-| New optional field added to a record | Minor | `1.0.0` → `1.1.0` |
-| Field removed, renamed, or type changed | **Major** | `1.0.0` → `2.0.0` |
+| Change type                             | Version bump | Example           |
+|-----------------------------------------|--------------|-------------------|
+| Bug fix, no API surface change          | Patch        | `1.0.0` → `1.0.1` |
+| New optional field added to a record    | Minor        | `1.0.0` → `1.1.0` |
+| Field removed, renamed, or type changed | **Major**    | `1.0.0` → `2.0.0` |
 
 Breaking changes (major bumps) require coordinating with all consumers before merging.
 
