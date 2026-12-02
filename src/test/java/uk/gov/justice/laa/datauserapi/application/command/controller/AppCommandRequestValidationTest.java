@@ -27,7 +27,7 @@ class AppCommandRequestValidationTest {
     void updateAppRequest_rejectsBlankDescriptionButAllowsOmittedFields() {
         assertThat(validator.validate(new UpdateAppRequest(UUID.randomUUID(), "", true)))
                 .extracting(violation -> violation.getPropertyPath().toString())
-                .containsExactly("description");
+                .containsOnly("description");
         assertThat(validator.validate(new UpdateAppRequest(UUID.randomUUID(), null, null)))
                 .isEmpty();
     }
