@@ -1,13 +1,13 @@
 package uk.gov.justice.laa.datauserapi.exception;
 
-import com.fasterxml.jackson.core.JsonFactory;
-import com.fasterxml.jackson.core.JsonGenerator;
 import net.logstash.logback.argument.StructuredArgument;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.springframework.security.authorization.AuthorizationDecision;
 import org.springframework.security.authorization.AuthorizationDeniedException;
+import tools.jackson.core.JsonGenerator;
+import tools.jackson.databind.json.JsonMapper;
 
 import java.io.IOException;
 import java.io.StringWriter;
@@ -208,7 +208,7 @@ class ExceptionLogFieldsTest {
         StructuredArgument field = ExceptionLogFields.exceptionReason(
                 failure);
         StringWriter output = new StringWriter();
-        try (JsonGenerator generator = new JsonFactory().createGenerator(output)) {
+        try (JsonGenerator generator = new JsonMapper().createGenerator(output)) {
             generator.writeStartObject();
             ExceptionLogFields.exceptionGroup(failure).writeTo(generator);
             field.writeTo(generator);
