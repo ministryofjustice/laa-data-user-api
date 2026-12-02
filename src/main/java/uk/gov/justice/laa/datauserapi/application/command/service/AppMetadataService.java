@@ -3,6 +3,7 @@ package uk.gov.justice.laa.datauserapi.application.command.service;
 import static net.logstash.logback.argument.StructuredArguments.kv;
 
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.orm.ObjectOptimisticLockingFailureException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import uk.gov.justice.laa.datauserapi.application.command.app.ReorderAppsCommand;
@@ -13,6 +14,7 @@ import uk.gov.justice.laa.datauserapi.contracts.response.CommandResult;
 import uk.gov.justice.laa.datauserapi.dto.AuthenticatedEntraUser;
 import uk.gov.justice.laa.datauserapi.entity.App;
 import uk.gov.justice.laa.datauserapi.exception.AppNotFoundException;
+import uk.gov.justice.laa.datauserapi.exception.ConcurrentModificationException;
 import uk.gov.justice.laa.datauserapi.exception.InvalidRequestException;
 
 import java.util.HashMap;
@@ -49,7 +51,11 @@ public class AppMetadataService {
         if (command.active() != null) {
             app.setEnabled(command.active());
         }
-        repository.save(app);
+        try {
+            repository.save(app);
+        } catch (ObjectOptimisticLockingFailureException ex) {
+            throw new ConcurrentModificationException();
+        }
 
         log.info("Updated app metadata",
                 kv("appId", command.appId()),
@@ -83,7 +89,11 @@ public class AppMetadataService {
         }
 
         apps.forEach(app -> app.setOrdinal(ordinalsByAppId.get(app.getId())));
-        repository.saveAll(apps);
+        try {
+            repository.saveAll(apps);
+        } catch (ObjectOptimisticLockingFailureException ex) {
+            throw new ConcurrentModificationException();
+        }
 
         log.info("Reordered apps",
                 kv("appIds", ordinalsByAppId.keySet()),

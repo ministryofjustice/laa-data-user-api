@@ -4,6 +4,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.orm.ObjectOptimisticLockingFailureException;
 import uk.gov.justice.laa.datauserapi.application.command.app.ReorderAppsCommand;
 import uk.gov.justice.laa.datauserapi.application.command.app.UpdateAppCommand;
 import uk.gov.justice.laa.datauserapi.application.command.model.AppOrdinal;
@@ -12,6 +13,7 @@ import uk.gov.justice.laa.datauserapi.contracts.response.CommandResult;
 import uk.gov.justice.laa.datauserapi.dto.AuthenticatedEntraUser;
 import uk.gov.justice.laa.datauserapi.entity.App;
 import uk.gov.justice.laa.datauserapi.exception.AppNotFoundException;
+import uk.gov.justice.laa.datauserapi.exception.ConcurrentModificationException;
 import uk.gov.justice.laa.datauserapi.exception.InvalidRequestException;
 
 import java.util.List;
@@ -82,6 +84,19 @@ class AppMetadataServiceTest {
     }
 
     @Test
+    void updateApp_concurrentModificationDuringSaveIsSurfacedAsConflict() {
+        service = new AppMetadataService(repository);
+        UUID appId = UUID.randomUUID();
+        App app = appBefore(appId, "Description", true, 0);
+        when(repository.findById(appId)).thenReturn(Optional.of(app));
+        when(repository.save(app)).thenThrow(new ObjectOptimisticLockingFailureException(App.class, appId));
+
+        assertThatThrownBy(() -> service.updateApp(
+                UpdateAppCommand.builder().appId(appId).description("New description").build(), actor))
+                .isInstanceOf(ConcurrentModificationException.class);
+    }
+
+    @Test
     void reorderApps_emptyListIsNoOpSuccess() {
         service = new AppMetadataService(repository);
 
@@ -120,6 +135,19 @@ class AppMetadataServiceTest {
                 .build(), actor))
                 .isInstanceOf(AppNotFoundException.class);
         verify(repository, never()).saveAll(anyCollection());
+    }
+
+    @Test
+    void reorderApps_concurrentModificationDuringSaveIsSurfacedAsConflict() {
+        service = new AppMetadataService(repository);
+        UUID appId = UUID.randomUUID();
+        App app = appBefore(appId, "Description", true, 0);
+        when(repository.findAllById(anyCollection())).thenReturn(List.of(app));
+        when(repository.saveAll(List.of(app))).thenThrow(new ObjectOptimisticLockingFailureException(App.class, appId));
+
+        assertThatThrownBy(() -> service.reorderApps(
+                ReorderAppsCommand.builder().appOrdinals(List.of(new AppOrdinal(appId, 3))).build(), actor))
+                .isInstanceOf(ConcurrentModificationException.class);
     }
 
     @Test

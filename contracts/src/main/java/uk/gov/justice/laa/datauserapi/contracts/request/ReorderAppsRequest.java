@@ -14,6 +14,6 @@ public record ReorderAppsRequest(
         @NotNull
         @Valid
         @Size(max = 100)
-        List<AppOrdinalRequest> appOrdinals
+        List<@NotNull AppOrdinalRequest> appOrdinals
 ) {
 }

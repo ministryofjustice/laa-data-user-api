@@ -439,6 +439,28 @@ public class GlobalExceptionHandler {
                 : Optional.empty();
     }
 
+    @ExceptionHandler(ConcurrentModificationException.class)
+    public ResponseEntity<ProblemDetail> handleConcurrentModification(
+            ConcurrentModificationException ex,
+            HttpServletRequest request) {
+        log.warn("Request conflicts with a concurrent modification",
+                ExceptionLogFields.exceptionGroup(ex), ExceptionLogFields.exceptionReason(ex),
+                kv("exceptionMessage", ex.getMessage()),
+                kv("requestUri", request.getRequestURI()),
+                ex);
+
+        ProblemDetail problem = new ProblemDetail(
+                URI.create("https://silas.laa.gov.uk/errors/conflict"),
+                "Conflict",
+                HttpStatus.CONFLICT.value(),
+                "The application was modified by another request. Please retry.",
+                URI.create(request.getRequestURI()),
+                null
+        );
+
+        return problemResponse(HttpStatus.CONFLICT, problem);
+    }
+
     @ExceptionHandler({UserAlreadyDeactivatedException.class, UserNotDeactivatedException.class})
     public ResponseEntity<ProblemDetail> handleUserAccountStatusConflict(
             RuntimeException ex,
