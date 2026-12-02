@@ -103,6 +103,21 @@ Query service, handler, and controller results are checked recursively for entit
 leakage through collections, wrappers, DTO fields, and projection accessors.
 Tech Services calls intentionally precede database updates; this ordering is unchanged.
 
+`POST /api/v1/commands/apps/update` and `POST /api/v1/commands/apps/reorder` require the
+`user_data.admin` scope and `EDIT_LAA_APP_METADATA` permission (`UpdateAppCommand` and
+`ReorderAppsCommand` both declare `@RequiresPermission(Permission.EDIT_LAA_APP_METADATA)`). `appId`
+is the internal SiLAS app ID. Both operations are DB-only and make no downstream calls. `update`
+accepts optional `description` and `active`; omitted fields are unchanged, `active=false` is applied,
+and an empty `description` is `400`. An unknown `appId` is `404`. `reorder` accepts a full or partial
+list of `appId`/`ordinal` pairs: listed apps receive the supplied zero-based ordinals and apps omitted
+from a partial request keep their existing ordinal; an empty list is a `200` no-op. The full request is
+validated before persistence, so a negative ordinal, a duplicate identical `appId`/`ordinal` pair, the
+same `appId` mapped to conflicting ordinals, or an unknown `appId` all return `400`/`404` with no
+changes made; the same ordinal may still be reused across different `appId`s. Both endpoints return
+`200` with `CommandResult` on success, and subsequent app catalogue reads reflect the change.
+`EDIT_LAA_APP_METADATA` is defined in the `Permission` enum and enforced here but does not yet have a
+corresponding entry in the permission catalogue documentation; that gap is tracked separately.
+
 ---
 
 ## Access control (RBAC)
