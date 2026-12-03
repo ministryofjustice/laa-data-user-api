@@ -203,6 +203,38 @@ public class GlobalExceptionHandler {
         return problemResponse(HttpStatus.CONFLICT, problem);
     }
 
+    @ExceptionHandler(UserProfileCreationConflictException.class)
+    public ResponseEntity<ProblemDetail> handleUserProfileCreationConflict(
+            UserProfileCreationConflictException ex, HttpServletRequest request) {
+        log.warn("User profile creation conflicts with current state",
+                ExceptionLogFields.exceptionGroup(ex), ExceptionLogFields.exceptionReason(ex),
+                kv("reason", ex.reason()), kv("requestUri", request.getRequestURI()), ex);
+        ProblemDetail problem = new ProblemDetail(
+                URI.create("https://silas.laa.gov.uk/errors/conflict"),
+                "Conflict",
+                HttpStatus.CONFLICT.value(),
+                "The request conflicts with the current resource state.",
+                URI.create(request.getRequestURI()),
+                null);
+        return problemResponse(HttpStatus.CONFLICT, problem);
+    }
+
+    @ExceptionHandler(UserProfileAssignmentException.class)
+    public ResponseEntity<ProblemDetail> handleUserProfileAssignment(
+            UserProfileAssignmentException ex, HttpServletRequest request) {
+        log.warn("User profile role or office assignment rejected",
+                ExceptionLogFields.exceptionGroup(ex), ExceptionLogFields.exceptionReason(ex),
+                kv("reason", ex.reason()), kv("requestUri", request.getRequestURI()), ex);
+        ProblemDetail problem = new ProblemDetail(
+                URI.create("https://silas.laa.gov.uk/errors/invalid-assignment"),
+                "Unprocessable Entity",
+                HttpStatus.UNPROCESSABLE_ENTITY.value(),
+                "One or more role or office assignments are invalid.",
+                URI.create(request.getRequestURI()),
+                null);
+        return problemResponse(HttpStatus.UNPROCESSABLE_ENTITY, problem);
+    }
+
     @ExceptionHandler(ReferenceDataNotFoundException.class)
     public ResponseEntity<ProblemDetail> handleReferenceDataNotFound(
             ReferenceDataNotFoundException ex,
@@ -590,6 +622,36 @@ public class GlobalExceptionHandler {
                 kv("reason", ex.getReason()),
                 kv("requestUri", request.getRequestURI()), ex);
         return internalServerErrorResponse(request);
+    }
+
+    @ExceptionHandler(TechServicesRoleAssignmentException.class)
+    public ResponseEntity<ProblemDetail> handleTechServicesRoleAssignmentFailure(
+            TechServicesRoleAssignmentException ex, HttpServletRequest request) {
+        HttpStatus status = ex.status();
+        if (status.is5xxServerError()) {
+            log.error("Tech Services role synchronisation failed",
+                    ExceptionLogFields.exceptionGroup(ex), ExceptionLogFields.exceptionReason(ex),
+                    kv("reason", ex.reason()), kv("status", status.value()),
+                    kv("requestUri", request.getRequestURI()), ex);
+        } else {
+            log.warn("Tech Services role synchronisation rejected",
+                    ExceptionLogFields.exceptionGroup(ex), ExceptionLogFields.exceptionReason(ex),
+                    kv("reason", ex.reason()), kv("status", status.value()),
+                    kv("requestUri", request.getRequestURI()), ex);
+        }
+        String detail = switch (status) {
+            case GATEWAY_TIMEOUT -> "Tech Services did not respond in time.";
+            case SERVICE_UNAVAILABLE -> "Tech Services is unavailable.";
+            default -> "Tech Services returned an unexpected response.";
+        };
+        ProblemDetail problem = new ProblemDetail(
+                URI.create("https://silas.laa.gov.uk/errors/" + status.value()),
+                status.getReasonPhrase(),
+                status.value(),
+                detail,
+                URI.create(request.getRequestURI()),
+                null);
+        return problemResponse(status, problem);
     }
 
     @ExceptionHandler(CcmsNotificationException.class)

@@ -12,6 +12,7 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import java.util.Set;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -33,6 +34,7 @@ import uk.gov.justice.laa.datauserapi.client.ts.response.TechServicesErrorCode;
 import uk.gov.justice.laa.datauserapi.dto.EntraUserDto;
 import uk.gov.justice.laa.datauserapi.exception.MissingEntraOidException;
 import uk.gov.justice.laa.datauserapi.exception.TechServicesClientException;
+import uk.gov.justice.laa.datauserapi.exception.TechServicesRoleAssignmentException;
 import uk.gov.justice.laa.datauserapi.application.command.service.DeleteUserTechServicesService;
 
 @ExtendWith(MockitoExtension.class)
@@ -100,6 +102,46 @@ class LiveTechServicesClientTest {
         assertThatThrownBy(() -> client.deleteRoleAssignment(user))
                 .isInstanceOf(TechServicesClientException.class)
                 .hasMessageContaining("400");
+    }
+
+    @Test
+    void updateRoleAssignmentPatchesTheConsolidatedSecurityGroups() {
+        when(accessTokenProvider.getAccessToken()).thenReturn("test-token");
+        when(techServicesApi.patch(eq("test-unit/users/user-123"), any(UpdateSecurityGroupsRequest.class), eq("test-token")))
+                .thenReturn(ResponseEntity.ok("{\"success\":true,\"groupsAdded\":[],\"groupsRemoved\":[]}"));
+        Set<String> groups = Set.of("group-one", "group-two");
+
+        client.updateRoleAssignment("user-123", groups);
+
+        ArgumentCaptor<UpdateSecurityGroupsRequest> request = ArgumentCaptor.forClass(UpdateSecurityGroupsRequest.class);
+        verify(techServicesApi).patch(eq("test-unit/users/user-123"), request.capture(), eq("test-token"));
+        assertThat(request.getValue().getGroups()).containsExactlyInAnyOrderElementsOf(groups);
+    }
+
+    @Test
+    void updateRoleAssignmentMapsTimeoutAndUnavailableResponses() {
+        when(accessTokenProvider.getAccessToken()).thenReturn("test-token");
+        when(techServicesApi.patch(eq("test-unit/users/user-123"), any(UpdateSecurityGroupsRequest.class), eq("test-token")))
+                .thenReturn(ResponseEntity.status(HttpStatus.GATEWAY_TIMEOUT).body(""))
+                .thenReturn(ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).body(""));
+
+        assertThatThrownBy(() -> client.updateRoleAssignment("user-123", Set.of("group-one")))
+                .isInstanceOfSatisfying(TechServicesRoleAssignmentException.class,
+                        ex -> assertThat(ex.status()).isEqualTo(HttpStatus.GATEWAY_TIMEOUT));
+        assertThatThrownBy(() -> client.updateRoleAssignment("user-123", Set.of("group-one")))
+                .isInstanceOfSatisfying(TechServicesRoleAssignmentException.class,
+                        ex -> assertThat(ex.status()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE));
+    }
+
+    @Test
+    void updateRoleAssignmentMapsInvalidResponseToBadGateway() {
+        when(accessTokenProvider.getAccessToken()).thenReturn("test-token");
+        when(techServicesApi.patch(eq("test-unit/users/user-123"), any(UpdateSecurityGroupsRequest.class), eq("test-token")))
+                .thenReturn(ResponseEntity.ok("{\"success\":false}"));
+
+        assertThatThrownBy(() -> client.updateRoleAssignment("user-123", Set.of("group-one")))
+                .isInstanceOfSatisfying(TechServicesRoleAssignmentException.class,
+                        ex -> assertThat(ex.status()).isEqualTo(HttpStatus.BAD_GATEWAY));
     }
 
     @ParameterizedTest
