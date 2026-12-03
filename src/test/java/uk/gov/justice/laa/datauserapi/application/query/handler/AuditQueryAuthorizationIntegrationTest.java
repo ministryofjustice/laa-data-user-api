@@ -155,6 +155,18 @@ class AuditQueryAuthorizationIntegrationTest {
     }
 
     @Test
+    void detailIsDeniedForDeactivatedActorWithAllOtherPermissions() {
+        stubTarget(UserType.EXTERNAL);
+        AuthenticatedEntraUser inactive = actor(false, UserType.INTERNAL, Permission.VIEW_AUDIT_TABLE,
+                Permission.VIEW_EXTERNAL_USER);
+
+        assertDeniedWith(PolicyDenialReason.ACTOR_NOT_ACTIVE,
+                () -> detailHandler.handle(new AuditUserDetailQuery(TARGET_OID), inactive));
+
+        verifyNoInteractions(detailService);
+    }
+
+    @Test
     void detailForVisibleTargetReachesService() {
         stubTarget(UserType.EXTERNAL);
         AuthenticatedEntraUser actor = actor(UserType.INTERNAL, Permission.VIEW_AUDIT_TABLE,
@@ -204,6 +216,10 @@ class AuditQueryAuthorizationIntegrationTest {
     }
 
     private static AuthenticatedEntraUser actor(UserType userType, Permission... permissions) {
+        return actor(true, userType, permissions);
+    }
+
+    private static AuthenticatedEntraUser actor(boolean active, UserType userType, Permission... permissions) {
         AuthenticatedAppRole role = new AuthenticatedAppRole(UUID.randomUUID(), "Role", 1, "ROLE", false,
                 null, null, "Role", true, null, Set.of(permissions));
         AuthenticatedUserProfile profile = AuthenticatedUserProfile.builder()
@@ -215,7 +231,7 @@ class AuditQueryAuthorizationIntegrationTest {
                 .build();
         return AuthenticatedEntraUser.builder()
                 .entraOid("actor-oid")
-                .active(true)
+                .active(active)
                 .activeProfile(profile)
                 .build();
     }

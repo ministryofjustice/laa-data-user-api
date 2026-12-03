@@ -27,7 +27,7 @@ public interface AuditUserAccessRepository extends Repository<UserProfile, UUID>
             u.lastName,
             u.userAccountStatus,
             u.multiFirmUser,
-            u.mailOnly,
+            COALESCE(u.mailOnly, FALSE),
             u.lastSyncedOn,
             u.createdDate,
             u.lastModified,

@@ -399,7 +399,8 @@ query controller.
 - **User detail.** `CanViewAuditUserPolicy` applies the same account-visibility rules as
   `CanViewAccountPolicy`, using the context loaded by `AuditUserVisibilityPolicyInputResolver`. A target
   outside the caller's visibility returns 403, and an unknown target returns the same generic 403 so existence is
-  not revealed. Both are decided only after the `VIEW_AUDIT_TABLE` check. `AuditAccessGuard` additionally
+  not revealed. Both are decided only after the `VIEW_AUDIT_TABLE` check, and a deactivated actor is denied (403)
+  even if their profile still carries the permissions. `AuditAccessGuard` additionally
   filters each profile with `CanViewProfilePolicy`, so `profiles` and `profileCount` never include profiles outside
   the caller's visibility. Visibility is decided from lightweight account and profile rows (`AuditUserAccessRepository`); at most 100 visible
   profiles are returned (active profile first, then by id), and only those have their roles and offices loaded, while
@@ -419,6 +420,9 @@ query controller.
   `deletedBy` is the deleting actor's Entra object id (the stored `status_changed_by` is their `entra_user.id`,
   resolved for the whole page with one batched lookup after the page query); if that actor no longer exists, or the
   stored value is not an id, the stored value is returned.
+  Historical snapshots may be incomplete (`user_email` and the delete reason are nullable), so `email`, `name`,
+  `deleteReason` and `deleteReasonLabel` are optional in `DeletedUserAuditView` and omitted when not recorded; a
+  snapshot with no email is listed when `email_query` is absent and never matches a non-blank `email_query`.
   **Assumption to revisit:** if another application can delete INTERNAL users into the same table, those records would
   also be treated as EXTERNAL. Retaining the type and object id on deletion would need a shared-schema migration in
   laa-landing-page.

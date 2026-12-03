@@ -2158,8 +2158,10 @@ components:
 
     DeletedUserAuditView:
       type: object
-      description: Read model of deleted users for audit purposes
-      required: [ email, deletedBy, deletedDate ]
+      description: >-
+        Read model of deleted users for audit purposes. Historical deletion snapshots may be incomplete, so
+        email, name, deleteReason and deleteReasonLabel are omitted when the snapshot did not record them.
+      required: [ deletedBy, deletedDate ]
       properties:
         userEntraObjectId:
           type: string

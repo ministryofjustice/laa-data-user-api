@@ -95,6 +95,14 @@ class AuditUserAccessRepositoryTest {
     }
 
     @Test
+    void findAccountTreatsNullMailOnlyFlagAsFalse() {
+        jdbc.update("UPDATE entra_user SET mail_only = NULL WHERE id = ?", USER_ID);
+
+        assertThat(repository.findAccount(USER_OID)).hasValueSatisfying(
+                account -> assertThat(account.mailOnly()).isFalse());
+    }
+
+    @Test
     void findAccountIsEmptyForAnUnknownAccount() {
         assertThat(repository.findAccount(new UUID(9, 9).toString())).isEmpty();
     }

@@ -165,6 +165,20 @@ class AuditQueryRepositoryTest {
         assertThat(emails("%nobody%")).isEmpty();
     }
 
+    @Test
+    void incompleteDeletionSnapshotsAreReturnedWithNullEmailAndReason() {
+        insertAudit(UUID.randomUUID(), "DELETED", BASE, null, null, null, null);
+
+        Page<DeletedUserAuditRow> page = repository.findDeletedUsers("%", PageRequest.of(0, 20));
+
+        assertThat(page.getContent()).singleElement().satisfies(row -> {
+            assertThat(row.email()).isNull();
+            assertThat(row.deleteReasonCode()).isNull();
+            assertThat(row.deleteReasonLabel()).isNull();
+        });
+        assertThat(emails("%nobody%")).isEmpty();
+    }
+
     private List<String> emails(String pattern) {
         return repository.findDeletedUsers(pattern, PageRequest.of(0, 20))
                 .getContent().stream().map(DeletedUserAuditRow::email).toList();
