@@ -32,6 +32,17 @@ To start the application locally using Gradle, run:
 The application will start on port `8080` by default. You can test the application is running by visiting the health endpoint:
 [http://localhost:8080/actuator/health](http://localhost:8080/actuator/health)
 
+## Container image
+
+Build the application JAR before building the container:
+
+```bash
+./gradlew bootJar
+docker build -t laa-data-user-api:local .
+```
+
+The Dockerfile uses the MOJ LAA Java 25 Corretto Alpine base image. It retains the existing Alpine security updates and runs as the service-specific non-root UID/GID `10000:10000`, without recreating the base image's `appuser` or `appgroup`. Kubernetes mounts an ephemeral writable `/tmp` for the read-only-root container.
+
 ---
 
 ## Testing 

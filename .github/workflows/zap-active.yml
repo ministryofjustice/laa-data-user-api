@@ -36,7 +36,7 @@ jobs:
       ZAP_TEST_FIRM_CODE: '900001'
       ZAP_AUTH_TOKEN: ${{ matrix.scan != 'anonymous' && format('oid__00000000-0000-0000-0000-000000000001_scope__{0}', matrix.scan == 'write' && 'user_data.admin' || 'user_data.read') || '' }}
       POSTGRES_IMAGE: postgres:16-alpine@sha256:aa6cb33cf4c19c765cefcf48d96176258800870a9a1e930ad126200f9d825139
-      APP_IMAGE: amazoncorretto:25-alpine@sha256:e3ec06bdc025f54f1dbeeb92a8cc537665371badec999ce832c1cb6c00a2c828
+      APP_IMAGE: ghcr.io/ministryofjustice/laa-base-container-images/java:25-corretto-alpine
       LIQUIBASE_IMAGE: liquibase/liquibase:4.33.0@sha256:e116c935ba22b59a22165207f65c268e363269de30bb1fedacff3755c2abaa8c
       ZAP_IMAGE: ghcr.io/zaproxy/zaproxy:stable@sha256:5ccfff9a411743ab2615136a2edd7416bec9ce41572fa94e935df38c14adb2b6
 
