@@ -70,6 +70,15 @@ public interface UserProfileCommandRepository extends JpaRepository<UserProfile,
             """)
     List<UserProfile> findAllByEntraUser(EntraUser entraUser);
 
+    @Query("""
+            SELECT DISTINCT p FROM UserProfile p
+            LEFT JOIN FETCH p.firm
+            LEFT JOIN FETCH p.appRoles r
+            LEFT JOIN FETCH r.app
+            WHERE p.entraUser.id = :userId
+            """)
+    List<UserProfile> findProfilesWithRolesByUserId(@Param("userId") UUID userId);
+
     @Query("SELECT DISTINCT p FROM UserProfile p LEFT JOIN FETCH p.appRoles WHERE p.entraUser.id IN :userIds")
     List<UserProfile> fetchRefreshProfileRoles(@Param("userIds") List<UUID> userIds);
 

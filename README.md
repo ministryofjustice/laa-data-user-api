@@ -100,6 +100,17 @@ profile may switch it. The profile must belong to the requested user; a missing 
 or profile, or an ownership mismatch returns the same generic `403`. The operation is idempotent and
 subsequent active-profile queries return the selected profile.
 
+`POST /api/v1/commands/user-profiles/create` creates an inactive additional profile for an existing
+multi-firm user without changing the account's active profile. Internal actors need
+`DELEGATE_EXTERNAL_USER_ACCESS_INTERNAL`; external actors need `DELEGATE_EXTERNAL_USER_ACCESS` and
+may create profiles only for their own firm. The endpoint requires `user_data.admin`. Requested roles
+are checked against their user-type, firm-type and role-assignment restrictions, and requested offices
+must belong to the target firm. When roles are supplied, Tech Services is updated first with the
+consolidated security-group IDs from all existing profiles plus the requested roles; a failed update
+leaves the local profile uncreated. With no role IDs the operation is database-only. Newly assigned
+legacy-sync roles trigger CCMS synchronization asynchronously after the profile transaction commits;
+failed or rejected sync work leaves `last_sync_successful=false` for the existing retry flow.
+
 The app and role catalogue queries (`GET /api/v1/queries/apps`, `/apps/{appId}`, `/apps/{appId}/roles`,
 `/app-roles/{appRoleId}` and `/role-restrictions`) are read-only and require `user_data.read`. Every query message
 implements `AppCatalogueQuery` and declares `@RequiresPermission(Permission.VIEW_LAA_APP_METADATA)`, which an ArchUnit
