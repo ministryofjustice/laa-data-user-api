@@ -5,7 +5,9 @@ public class InvalidRequestException extends IllegalArgumentException
 
     public enum Reason {
         INVALID_DEACTIVATION_REASON,
-        INVALID_FIRM_SORT
+        INVALID_FIRM_SORT,
+        DUPLICATE_APP_ORDINAL_PAIR,
+        CONFLICTING_APP_ORDINAL
     }
 
     private final Reason reason;

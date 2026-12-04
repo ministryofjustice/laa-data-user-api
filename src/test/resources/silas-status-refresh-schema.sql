@@ -17,7 +17,8 @@ CREATE TABLE firm (
 CREATE TABLE app (
     id UUID PRIMARY KEY, name VARCHAR(255), description TEXT, app_type VARCHAR(255),
     ordinal INTEGER, url VARCHAR(255), enabled BOOLEAN,
-    entra_app_id VARCHAR(255), entra_oid VARCHAR(255), security_group_oid VARCHAR(255)
+    entra_app_id VARCHAR(255), entra_oid VARCHAR(255), security_group_oid VARCHAR(255),
+    version BIGINT DEFAULT 0
 );
 CREATE TABLE app_role (
     id UUID PRIMARY KEY, name VARCHAR(255), description VARCHAR(255),
