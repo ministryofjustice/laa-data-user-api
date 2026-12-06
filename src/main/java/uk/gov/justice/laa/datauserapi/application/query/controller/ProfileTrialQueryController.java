@@ -15,7 +15,7 @@ import org.springframework.web.bind.annotation.RestController;
 import uk.gov.justice.laa.datauserapi.application.query.handler.ProfileTrialQueryHandler;
 import uk.gov.justice.laa.datauserapi.application.query.profiletrial.ProfileTrialQuery;
 import uk.gov.justice.laa.datauserapi.contracts.dto.ProfileSearchCriteria;
-import uk.gov.justice.laa.datauserapi.contracts.response.AppRoleViewList;
+import uk.gov.justice.laa.datauserapi.contracts.response.AssignableAppRoleViewList;
 import uk.gov.justice.laa.datauserapi.contracts.response.UserProfileDetailView;
 import uk.gov.justice.laa.datauserapi.contracts.response.UserProfileSummaryPage;
 import uk.gov.justice.laa.datauserapi.dto.AuthenticatedEntraUser;
@@ -48,7 +48,7 @@ public class ProfileTrialQueryController {
     }
 
     @GetMapping("/{userProfileId}/assignable-roles")
-    public AppRoleViewList assignable(@PathVariable UUID userProfileId,
+    public AssignableAppRoleViewList assignable(@PathVariable UUID userProfileId,
                                       @AuthenticationPrincipal AuthenticatedEntraUser actor) {
         return handler.handle(query(ProfileTrialOperation.ASSIGNABLE, userProfileId, null, actor), actor).roles();
     }

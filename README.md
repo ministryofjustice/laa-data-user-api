@@ -408,7 +408,7 @@ The following additional endpoints use the independently controlled Java and OPA
 |---|---|---|
 | GET | `/api/v1/queries/user-profiles` | Filter and paginate visible profiles |
 | GET | `/api/v1/queries/user-profiles/{userProfileId}` | Read a visible profile, including roles and offices |
-| GET | `/api/v1/queries/user-profiles/{userProfileId}/assignable-roles` | List compatible roles the caller may assign |
+| GET | `/api/v1/queries/user-profiles/{userProfileId}/assignable-roles` | List the full relevant role set per app, flagging roles already held (`assigned=true`) vs. additionally grantable (`assigned=false`) |
 | POST | `/api/v1/commands/user-profiles/assign-app-roles` | Add roles without removing existing roles |
 | POST | `/api/v1/commands/user-profiles/update-app-roles` | Replace roles for explicitly listed applications |
 
@@ -435,7 +435,12 @@ SiLAS status, Entra application client ID (`app_id`), SiLAS role ID (`app_role_i
 The firm-admin toggle tests for an authorisation role independently of application and role filters.
 Profile search and non-paginated profile summaries return the SiLAS profile status; search uses the same
 status for filtering.
-`sort_by` accepts `id`, `createdDate` or `userType` with optional `,asc`/`,desc`, and may be repeated.
+`sort_by` accepts `id`, `createdDate`, `userType`, `fullName`, `firmName`, `email` or `silasStatus` with optional
+`,asc`/`,desc`, and may be repeated. `fullName` orders by first name then last name; firm and user joins are
+always `LEFT` so firm-less internal profiles are never excluded when sorting. `userType` does not sort
+alphabetically: it ranks by business priority ascending as external single-firm, external multi-firm, then
+internal (reverse the order with `,desc`), built as a single `ORDER BY` inside the query specification so it
+composes with the other sort keys and the required `id` tie-break.
 Missing and inaccessible target profiles return the same generic 403. The final detail read discards
 previously managed entities before checking the target's firm and type, including when Open EntityManager
 in View is enabled.

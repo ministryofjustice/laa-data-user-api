@@ -4,6 +4,7 @@ import java.text.ParseException;
 import java.time.Instant;
 import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.regex.Matcher;
@@ -56,7 +57,7 @@ public class DevJwtDecoderConfig {
                     .claim("oid", oid)
                     .claim("idtyp", "user")
                     .claim("scp", scope)
-                    .claim("roles", "USER")
+                    .claim("roles", List.of("Global Admin"))
                     .issuedAt(now)
                     .expiresAt(now.plusSeconds(3600))
                     .build();

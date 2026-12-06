@@ -268,20 +268,22 @@ paths:
     get:
       operationId: queryAssignableUserProfileRoles
       tags: [User Profiles]
-      summary: Get compatible roles the caller may assign to a profile
+      summary: Get the roles relevant to assigning a profile, flagging which are already held
       description: |
         Requires the target-type ASSIGN permission and applies firm scope, enabled application,
         user/firm-type compatibility and role-assignment restrictions.
+        Returns the full relevant set of roles per app: roles the profile already holds
+        (assigned=true) and roles that could additionally be granted (assigned=false).
         Missing and inaccessible profiles return the same generic 403 response.
       parameters:
         - $ref: '#/components/parameters/UserProfileId'
       responses:
         '200':
-          description: Assignable roles, ordered by application, role ordinal and role ID
+          description: Assignable and already-assigned roles, ordered by application, role ordinal and role ID
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/AppRoleViewList'
+                $ref: '#/components/schemas/AssignableAppRoleViewList'
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -2147,6 +2149,58 @@ components:
           maxItems: 500
           items:
             $ref: '#/components/schemas/AppRoleView'
+
+    AssignableAppRoleView:
+      type: object
+      description: Read model for app_role in the assignable-roles response
+      required: [ appRoleId, appId, name, description, authzRole, roleIdentifier, legacySync, ordinal, appRoleUserTypeRestriction, assigned ]
+      properties:
+        appRoleId:
+          type: string
+          format: uuid
+        appId:
+          type: string
+          format: uuid
+          description: Internal SiLAS application ID
+        appEntraClientId:
+          type: string
+          format: uuid
+          nullable: true
+          description: Entra client ID of the application
+        appName:
+          type: string
+        name:
+          type: string
+        description:
+          type: string
+        authzRole:
+          type: boolean
+        roleIdentifier:
+          type: string
+        legacySync:
+          type: boolean
+        ordinal:
+          type: integer
+        appRoleUserTypeRestriction:
+          $ref: '#/components/schemas/AppRoleUserType'
+        firmTypeRestriction:
+          type: array
+          maxItems: 10
+          items:
+            $ref: '#/components/schemas/FirmType'
+        assigned:
+          type: boolean
+          description: True when the user profile already holds this role, false when it is additionally assignable
+
+    AssignableAppRoleViewList:
+      type: object
+      required: [ items ]
+      properties:
+        items:
+          type: array
+          maxItems: 500
+          items:
+            $ref: '#/components/schemas/AssignableAppRoleView'
 
     RoleAssignmentRestrictionView:
       type: object

@@ -217,6 +217,23 @@ class ProfileTrialDatabaseIntegrationTest {
     }
 
     @Test
+    void firmAdministratorFilterSortedByJoinedColumnDoesNotRequireDistinctOrderByColumns() {
+        // Regression test: Postgres rejects SELECT DISTINCT queries whose ORDER BY references
+        // columns absent from the select list, which happened when the firm-admin role filter
+        // (a many-to-many join requiring distinct()) was combined with a sort on a joined column.
+        // ACTOR already holds the Firm User Manager role from seed(); add it to TARGET too.
+        jdbc.update("INSERT INTO user_profile_app_role VALUES (?,?)", TARGET, MANAGER);
+        jdbc.update("UPDATE entra_user SET first_name='Zeta', last_name='Actor' WHERE id=?", ACTOR);
+        jdbc.update("UPDATE entra_user SET first_name='Alpha', last_name='Target' WHERE id=?", TARGET);
+        var criteria = new ProfileSearchCriteria(0, 20, List.of("fullName,asc"), null, null, null, null, null,
+                null, null, null, null, true);
+        var request = new ProfileTrialRequest(ProfileTrialOperation.SEARCH, null, Set.of(), Map.of(), actor);
+        assertThat(queries.handle(new ProfileTrialQuery(request, criteria, null), actor).page().items())
+                .extracting(uk.gov.justice.laa.datauserapi.contracts.response.UserProfileSummaryView::userProfileId)
+                .containsExactly(TARGET, ACTOR);
+    }
+
+    @Test
     void searchReturnsTheSilasStatusUsedByItsStatusFilter() {
         jdbc.update("UPDATE user_profile SET silas_status='NO_ACCESS_ASSIGNED', status='COMPLETE' WHERE id=?", TARGET);
         var criteria = new ProfileSearchCriteria(0, 20, null, null, null, null, null,
@@ -227,6 +244,85 @@ class ProfileTrialDatabaseIntegrationTest {
         assertThat(page.items()).singleElement()
                 .extracting(uk.gov.justice.laa.datauserapi.contracts.response.UserProfileSummaryView::profileStatus)
                 .isEqualTo(uk.gov.justice.laa.datauserapi.contracts.domain.UserProfileSilasStatus.NO_ACCESS_ASSIGNED);
+    }
+
+    @Test
+    void sortsSearchResultsByNameEmailAndSilasStatus() {
+        jdbc.update("UPDATE entra_user SET first_name='Zeta', last_name='Actor' WHERE id=?", ACTOR);
+        jdbc.update("UPDATE entra_user SET first_name='Alpha', last_name='Target' WHERE id=?", TARGET);
+        jdbc.update("UPDATE user_profile SET silas_status='NO_ACCESS_ASSIGNED' WHERE id=?", TARGET);
+        var request = new ProfileTrialRequest(ProfileTrialOperation.SEARCH, null, Set.of(), Map.of(), actor);
+
+        var byNameAsc = new ProfileSearchCriteria(0, 20, List.of("fullName,asc"), null, null, FIRM,
+                null, null, null, null, null, null, null);
+        assertThat(queries.handle(new ProfileTrialQuery(request, byNameAsc, null), actor).page().items())
+                .extracting(uk.gov.justice.laa.datauserapi.contracts.response.UserProfileSummaryView::userProfileId)
+                .containsExactly(TARGET, ACTOR);
+
+        var byEmailDesc = new ProfileSearchCriteria(0, 20, List.of("email,desc"), null, null, FIRM,
+                null, null, null, null, null, null, null);
+        assertThat(queries.handle(new ProfileTrialQuery(request, byEmailDesc, null), actor).page().items())
+                .extracting(uk.gov.justice.laa.datauserapi.contracts.response.UserProfileSummaryView::userProfileId)
+                .containsExactly(TARGET, ACTOR);
+
+        var bySilasAsc = new ProfileSearchCriteria(0, 20, List.of("silasStatus,asc"), null, null, FIRM,
+                null, null, null, null, null, null, null);
+        assertThat(queries.handle(new ProfileTrialQuery(request, bySilasAsc, null), actor).page().items())
+                .extracting(uk.gov.justice.laa.datauserapi.contracts.response.UserProfileSummaryView::userProfileId)
+                .containsExactly(ACTOR, TARGET);
+
+        var byFirmName = new ProfileSearchCriteria(0, 20, List.of("firmName,asc"), null, null, FIRM,
+                null, null, null, null, null, null, null);
+        assertThat(queries.handle(new ProfileTrialQuery(request, byFirmName, null), actor).page().items())
+                .hasSize(2);
+    }
+
+    @Test
+    void sortsSearchResultsByUserTypeBusinessPriority() {
+        UUID internalId = new UUID(0, 4);
+        jdbc.update("INSERT INTO entra_user(id,entra_oid,first_name,last_name,email,status,enabled)"
+                + " VALUES (?,?,'Internal','User',?,'ACTIVE',true)", internalId, internalId.toString(), internalId + "@example.test");
+        jdbc.update("INSERT INTO user_profile(id,entra_user_id,user_type,active_profile,legacy_user_id,silas_status)"
+                + " VALUES (?,?,'INTERNAL',true,?,'COMPLETE')", internalId, internalId, internalId);
+        jdbc.update("UPDATE entra_user SET multi_firm_user=true WHERE id=?", TARGET);
+        // Re-seat the actor's own profile as INTERNAL with the "Global Admin" authz role (which the OPA policy
+        // grants both VIEW_INTERNAL_USER and VIEW_EXTERNAL_USER), so the search admits INTERNAL and EXTERNAL
+        // profiles, with no firm scoping, into the same query.
+        UUID globalAdminRole = new UUID(3, 5);
+        jdbc.update("INSERT INTO app_role(id,app_id,name,ordinal,authz_role,legacy_sync,role_identifier)"
+                + " VALUES (?,?,'Global Admin',1,true,false,'GLOBAL_ADMIN')", globalAdminRole, APP);
+        for (String permission : List.of("VIEW_EXTERNAL_USER", "VIEW_INTERNAL_USER")) {
+            jdbc.update("INSERT INTO role_permission VALUES (?,?)", globalAdminRole, permission);
+        }
+        jdbc.update("DELETE FROM user_profile_app_role WHERE user_profile_id=?", ACTOR);
+        jdbc.update("INSERT INTO user_profile_app_role VALUES (?,?)", ACTOR, globalAdminRole);
+        jdbc.update("UPDATE user_profile SET user_type='INTERNAL', firm_id=NULL WHERE id=?", ACTOR);
+        var internalActor = AuthenticatedEntraUser.builder().id(ACTOR).entraOid(ACTOR.toString())
+                .activeProfile(AuthenticatedUserProfile.builder().id(ACTOR).userType(UserType.INTERNAL).firmId(null).build()).build();
+        var request = new ProfileTrialRequest(ProfileTrialOperation.SEARCH, null, Set.of(), Map.of(), internalActor);
+
+        var byUserTypeAsc = new ProfileSearchCriteria(0, 20, List.of("userType,asc"), null, null, null,
+                null, null, null, null, null, null, null);
+        assertThat(queries.handle(new ProfileTrialQuery(request, byUserTypeAsc, null), internalActor).page().items())
+                .extracting(uk.gov.justice.laa.datauserapi.contracts.response.UserProfileSummaryView::userProfileId)
+                .containsExactly(OTHER, TARGET, ACTOR, internalId);
+
+        var byUserTypeDesc = new ProfileSearchCriteria(0, 20, List.of("userType,desc"), null, null, null,
+                null, null, null, null, null, null, null);
+        assertThat(queries.handle(new ProfileTrialQuery(request, byUserTypeDesc, null), internalActor).page().items())
+                .extracting(uk.gov.justice.laa.datauserapi.contracts.response.UserProfileSummaryView::userProfileId)
+                .containsExactly(ACTOR, internalId, TARGET, OTHER);
+    }
+
+    @Test
+    void unsupportedSortFieldIsRejected() {
+        var criteria = new ProfileSearchCriteria(0, 20, List.of("unknownField,asc"), null, null, FIRM,
+                null, null, null, null, null, null, null);
+        var request = new ProfileTrialRequest(ProfileTrialOperation.SEARCH, null, Set.of(), Map.of(), actor);
+        assertThatThrownBy(() -> queries.handle(new ProfileTrialQuery(request, criteria, null), actor))
+                .isInstanceOf(uk.gov.justice.laa.datauserapi.exception.InvalidRequestException.class)
+                .extracting(ex -> ((uk.gov.justice.laa.datauserapi.exception.InvalidRequestException) ex).reason())
+                .isEqualTo(uk.gov.justice.laa.datauserapi.exception.InvalidRequestException.Reason.INVALID_PROFILE_SORT);
     }
 
     @Test
@@ -350,13 +446,25 @@ class ProfileTrialDatabaseIntegrationTest {
         jdbc.update("INSERT INTO role_assignment (assigning_role_id, assignable_role_id) VALUES (?,?)",
                 OTHER_ROLE, OTHER_ROLE);
         var assignable = queries.handle(query(ProfileTrialOperation.ASSIGNABLE, TARGET, null), actor).roles();
-        assertThat(assignable.items()).extracting(uk.gov.justice.laa.datauserapi.contracts.dto.AppRoleView::appRoleId)
+        assertThat(assignable.items()).extracting(uk.gov.justice.laa.datauserapi.contracts.dto.AssignableAppRoleView::appRoleId)
                 .contains(MANAGER.toString()).doesNotContain(ROLE.toString(), OTHER_ROLE.toString());
         assertThatThrownBy(() -> commands.handle(command(ProfileTrialOperation.ASSIGN, Set.of(ROLE), Map.of()), actor))
                 .isInstanceOf(AccessDeniedException.class);
         assertThatThrownBy(() -> commands.handle(command(ProfileTrialOperation.ASSIGN, Set.of(OTHER_ROLE), Map.of()), actor))
                 .isInstanceOf(AccessDeniedException.class);
         assertThat(roleCount()).isZero();
+    }
+
+    @Test
+    void assignableRolesFlagsAlreadyHeldRolesAndIncludesThemEvenWhenNoLongerCompatible() {
+        jdbc.update("INSERT INTO user_profile_app_role VALUES (?,?)", TARGET, ROLE);
+        jdbc.update("UPDATE app_role SET user_type_restriction=ARRAY['INTERNAL'] WHERE id=?", ROLE);
+        var assignable = queries.handle(query(ProfileTrialOperation.ASSIGNABLE, TARGET, null), actor).roles();
+        assertThat(assignable.items())
+                .extracting(uk.gov.justice.laa.datauserapi.contracts.dto.AssignableAppRoleView::appRoleId,
+                        uk.gov.justice.laa.datauserapi.contracts.dto.AssignableAppRoleView::assigned)
+                .contains(org.assertj.core.groups.Tuple.tuple(ROLE.toString(), true),
+                        org.assertj.core.groups.Tuple.tuple(MANAGER.toString(), false));
     }
 
     @Test

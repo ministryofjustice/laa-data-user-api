@@ -2,6 +2,7 @@ package uk.gov.justice.laa.datauserapi.application.shared.mapper;
 
 import org.springframework.stereotype.Component;
 import uk.gov.justice.laa.datauserapi.contracts.dto.AppRoleView;
+import uk.gov.justice.laa.datauserapi.contracts.dto.AssignableAppRoleView;
 import uk.gov.justice.laa.datauserapi.security.opa.trial.ProfileTrialInput;
 import uk.gov.justice.laa.datauserapi.entity.AppRole;
 import java.util.Arrays;
@@ -25,5 +26,13 @@ public class ProfileTrialRoleViewMapper {
                 role.name(), role.description(), role.authzRole(), role.identifier(), role.legacySync(), role.ordinal(),
                 role.userTypes().size() == 1 ? role.userTypes().iterator().next().name() : "BOTH",
                 role.firmTypes().stream().map(Enum::name).sorted().toList());
+    }
+
+    public AssignableAppRoleView toAssignableView(ProfileTrialInput.Role role, boolean assigned) {
+        return new AssignableAppRoleView(role.id().toString(), role.appId().toString(), role.appName(),
+                role.appEntraClientId(), role.name(), role.description(), role.authzRole(), role.identifier(),
+                role.legacySync(), role.ordinal(),
+                role.userTypes().size() == 1 ? role.userTypes().iterator().next().name() : "BOTH",
+                role.firmTypes().stream().map(Enum::name).sorted().toList(), assigned);
     }
 }
