@@ -375,6 +375,19 @@ pre-handler check and the post-lock recheck performed after acquiring pessimisti
 `SetActiveProfileService` run both engines when enabled, so a TOCTOU race cannot bypass either policy. Only a
 JSON boolean `result` is accepted; an unavailable or malformed OPA response fails closed with HTTP 503.
 
+### OPA app-catalogue permission trial
+
+The app-catalogue queries (`GetAppsQuery`, `GetAppByIdQuery`, `GetAppRolesByAppQuery`, `GetAppRoleByIdQuery`,
+`GetRoleAssignmentRestrictionsQuery`) require only the flat `VIEW_LAA_APP_METADATA` permission, with no
+attribute-based rules. `OpaViewLaaAppMetadataPolicy` migrates this check to OPA by reusing the same
+`role_permission.rego` table and `/v1/data/authz/permissions/caller_permissions` endpoint that backs
+`/current-user/permissions`: it sends the actor's `authzRole`-flagged role names and grants access when the
+returned permission set contains `VIEW_LAA_APP_METADATA`. No new Rego policy was introduced. As with the other
+trials, the existing Java RBAC permission check remains in place as an additional, unconditional gate; OPA is
+an additive enforcing gate governed by the same `APP_AUTHORIZATION_OPA_ENABLED`/
+`APP_AUTHORIZATION_LEGACY_POLICIES_ENABLED` flags. An unavailable or malformed OPA response fails closed
+with HTTP 503.
+
 ### Current caller permissions
 
 `GET /current-user/permissions` resolves UI permissions from a validated JWT's `roles` claim,
