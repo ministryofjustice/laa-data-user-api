@@ -24,7 +24,9 @@ import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import uk.gov.justice.laa.datauserapi.application.command.handler.SetActiveProfileHandler;
+import uk.gov.justice.laa.datauserapi.application.command.policy.OpaSetActiveProfilePolicy;
 import uk.gov.justice.laa.datauserapi.application.command.policy.SetActiveProfilePolicy;
+import uk.gov.justice.laa.datauserapi.application.command.service.OpaSetActiveProfilePolicyInputResolver;
 import uk.gov.justice.laa.datauserapi.application.command.service.SetActiveProfilePolicyInputResolver;
 import uk.gov.justice.laa.datauserapi.application.command.service.SetActiveProfileService;
 import uk.gov.justice.laa.datauserapi.application.command.shared.repository.EntraUserCommandRepository;
@@ -35,6 +37,8 @@ import uk.gov.justice.laa.datauserapi.contracts.response.CommandResult;
 import uk.gov.justice.laa.datauserapi.dto.AuthenticatedEntraUser;
 import uk.gov.justice.laa.datauserapi.dto.AuthenticatedUserProfile;
 import uk.gov.justice.laa.datauserapi.entity.EntraUser;
+import uk.gov.justice.laa.datauserapi.security.opa.OpaAuthorizationClient;
+import uk.gov.justice.laa.datauserapi.security.opa.trial.ProfileTrialConfiguration;
 import uk.gov.justice.laa.datauserapi.security.rbac.RbacMethodSecurityConfig;
 
 import javax.sql.DataSource;
@@ -48,6 +52,9 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 @SpringJUnitConfig(SetActiveProfileConcurrencyIntegrationTest.Config.class)
 @Testcontainers
@@ -162,7 +169,8 @@ class SetActiveProfileConcurrencyIntegrationTest {
     @EnableTransactionManagement(proxyTargetClass = true)
     @EnableJpaRepositories(basePackageClasses = EntraUserCommandRepository.class)
     @Import({RbacMethodSecurityConfig.class, SetActiveProfileHandler.class, SetActiveProfileService.class,
-        SetActiveProfilePolicy.class, SetActiveProfilePolicyInputResolver.class})
+        SetActiveProfilePolicy.class, SetActiveProfilePolicyInputResolver.class,
+        OpaSetActiveProfilePolicy.class, OpaSetActiveProfilePolicyInputResolver.class})
     static class Config {
         @Bean
         DataSource dataSource() {
@@ -171,6 +179,18 @@ class SetActiveProfileConcurrencyIntegrationTest {
             dataSource.setUser(POSTGRES.getUsername());
             dataSource.setPassword(POSTGRES.getPassword());
             return dataSource;
+        }
+
+        @Bean
+        OpaAuthorizationClient opaAuthorizationClient() {
+            OpaAuthorizationClient client = mock(OpaAuthorizationClient.class);
+            when(client.setActiveProfileAllowed(any())).thenReturn(true);
+            return client;
+        }
+
+        @Bean
+        ProfileTrialConfiguration.Engines engines() {
+            return new ProfileTrialConfiguration.Engines(true, true);
         }
 
         @Bean

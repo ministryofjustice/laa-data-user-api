@@ -12,7 +12,9 @@ import org.springframework.security.config.annotation.method.configuration.Enabl
 import org.springframework.test.context.junit.jupiter.SpringJUnitConfig;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.EnableTransactionManagement;
+import uk.gov.justice.laa.datauserapi.application.command.policy.OpaSetActiveProfilePolicy;
 import uk.gov.justice.laa.datauserapi.application.command.policy.SetActiveProfilePolicy;
+import uk.gov.justice.laa.datauserapi.application.command.service.OpaSetActiveProfilePolicyInputResolver;
 import uk.gov.justice.laa.datauserapi.application.command.service.SetActiveProfilePolicyInputResolver;
 import uk.gov.justice.laa.datauserapi.application.command.service.SetActiveProfileService;
 import uk.gov.justice.laa.datauserapi.application.command.shared.repository.UserProfileCommandRepository;
@@ -23,6 +25,7 @@ import uk.gov.justice.laa.datauserapi.dto.AuthenticatedEntraUser;
 import uk.gov.justice.laa.datauserapi.dto.AuthenticatedUserProfile;
 import uk.gov.justice.laa.datauserapi.entity.EntraUser;
 import uk.gov.justice.laa.datauserapi.entity.UserProfile;
+import uk.gov.justice.laa.datauserapi.security.opa.OpaAuthorizationClient;
 import uk.gov.justice.laa.datauserapi.security.rbac.PolicyAuthorizationDenial;
 import uk.gov.justice.laa.datauserapi.security.rbac.PolicyDenialReason;
 import uk.gov.justice.laa.datauserapi.security.rbac.RbacMethodSecurityConfig;
@@ -33,6 +36,7 @@ import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.reset;
 import static org.mockito.Mockito.verify;
@@ -50,7 +54,8 @@ class SetActiveProfileAuthorizationIntegrationTest {
     @EnableMethodSecurity(proxyTargetClass = true)
     @EnableTransactionManagement(proxyTargetClass = true)
     @Import({RbacMethodSecurityConfig.class, SetActiveProfileHandler.class, SetActiveProfilePolicy.class,
-        SetActiveProfilePolicyInputResolver.class})
+        SetActiveProfilePolicyInputResolver.class, OpaSetActiveProfilePolicy.class,
+        OpaSetActiveProfilePolicyInputResolver.class})
     static class TestConfig {
         @Bean
         PlatformTransactionManager transactionManager() {
@@ -60,6 +65,11 @@ class SetActiveProfileAuthorizationIntegrationTest {
         @Bean
         UserProfileCommandRepository userProfileCommandRepository() {
             return mock(UserProfileCommandRepository.class);
+        }
+
+        @Bean
+        OpaAuthorizationClient opaAuthorizationClient() {
+            return mock(OpaAuthorizationClient.class);
         }
 
         @Bean
@@ -73,17 +83,20 @@ class SetActiveProfileAuthorizationIntegrationTest {
     @Autowired
     private UserProfileCommandRepository repository;
     @Autowired
+    private OpaAuthorizationClient opaAuthorizationClient;
+    @Autowired
     private SetActiveProfileService service;
 
     @BeforeEach
     void setUp() {
-        reset(repository, service);
+        reset(repository, service, opaAuthorizationClient);
         when(repository.findForSetActiveProfileAuthorization(PROFILE_ID))
                 .thenReturn(Optional.of(UserProfile.builder()
                         .id(PROFILE_ID)
                         .userType(UserType.EXTERNAL)
                         .entraUser(EntraUser.builder().id(OWNER_ID).entraOid(USER_ID.toString()).build())
                         .build()));
+        when(opaAuthorizationClient.setActiveProfileAllowed(any())).thenReturn(true);
     }
 
     @Test

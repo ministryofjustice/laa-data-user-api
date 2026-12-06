@@ -8,6 +8,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.security.access.AccessDeniedException;
+import uk.gov.justice.laa.datauserapi.application.command.policy.OpaSetActiveProfilePolicy;
 import uk.gov.justice.laa.datauserapi.application.command.policy.SetActiveProfilePolicy;
 import uk.gov.justice.laa.datauserapi.application.command.shared.repository.EntraUserCommandRepository;
 import uk.gov.justice.laa.datauserapi.application.command.shared.repository.UserProfileCommandRepository;
@@ -19,6 +20,8 @@ import uk.gov.justice.laa.datauserapi.entity.EntraUser;
 import uk.gov.justice.laa.datauserapi.entity.UserProfile;
 import uk.gov.justice.laa.datauserapi.exception.UserNotFoundException;
 import uk.gov.justice.laa.datauserapi.exception.UserProfileNotFoundException;
+import uk.gov.justice.laa.datauserapi.security.opa.OpaAuthorizationClient;
+import uk.gov.justice.laa.datauserapi.security.opa.trial.ProfileTrialConfiguration;
 
 import java.util.List;
 import java.util.Optional;
@@ -27,8 +30,10 @@ import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyCollection;
 import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -44,11 +49,14 @@ class SetActiveProfileServiceTest {
     @Mock private EntraUserCommandRepository users;
     @Mock private UserProfileCommandRepository profiles;
     @Mock private EntityManager entityManager;
+    @Mock private OpaAuthorizationClient opaAuthorizationClient;
     private SetActiveProfileService service;
 
     @BeforeEach
     void setUp() {
-        service = new SetActiveProfileService(users, profiles, entityManager, new SetActiveProfilePolicy());
+        lenient().when(opaAuthorizationClient.setActiveProfileAllowed(any())).thenReturn(true);
+        service = new SetActiveProfileService(users, profiles, entityManager, new SetActiveProfilePolicy(),
+                new OpaSetActiveProfilePolicy(opaAuthorizationClient), new ProfileTrialConfiguration.Engines(true, true));
     }
 
     @Test

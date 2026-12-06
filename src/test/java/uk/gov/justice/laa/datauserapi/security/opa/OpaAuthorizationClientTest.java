@@ -273,4 +273,85 @@ class OpaAuthorizationClientTest {
                         true,
                         null));
     }
+
+    @Test
+    void postsSetActiveProfileInputToTheOpaDecisionEndpoint() {
+        RestClient.Builder builder = RestClient.builder().baseUrl("http://localhost:8181");
+        MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
+        server.expect(requestTo("http://localhost:8181/v1/data/authz/set_active_profile/allow"))
+                .andExpect(method(POST))
+                .andExpect(content().json("""
+                        {
+                          "input": {
+                            "actor": {
+                              "user_type": "EXTERNAL",
+                              "active_external_profile": true
+                            },
+                            "target": {
+                              "exists": true,
+                              "owned_by_actor": true,
+                              "visible_to_actor": true,
+                              "user_type": "EXTERNAL"
+                            }
+                          }
+                        }
+                        """))
+                .andRespond(withSuccess("{\"result\":true}", MediaType.APPLICATION_JSON));
+        OpaAuthorizationClient client = new OpaAuthorizationClient(builder.build());
+
+        assertThat(client.setActiveProfileAllowed(setActiveProfileInput())).isTrue();
+        server.verify();
+    }
+
+    @Test
+    void returnsFalseForAnOpaSetActiveProfileDenial() {
+        RestClient.Builder builder = RestClient.builder().baseUrl("http://localhost:8181");
+        MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
+        server.expect(requestTo("http://localhost:8181/v1/data/authz/set_active_profile/allow"))
+                .andRespond(withSuccess("{\"result\":false}", MediaType.APPLICATION_JSON));
+        OpaAuthorizationClient client = new OpaAuthorizationClient(builder.build());
+
+        assertThat(client.setActiveProfileAllowed(setActiveProfileInput())).isFalse();
+        server.verify();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+        "{}", "{\"result\":null}", "{\"result\":\"true\"}", "{\"result\":1}", "{\"result\":{}}",
+        "{\"result\":[]}", "null", "true", "\"true\"", "1", "[]"
+    })
+    void rejectsNonBooleanOpaSetActiveProfileDecisions(String response) {
+        RestClient.Builder builder = RestClient.builder().baseUrl("http://localhost:8181");
+        MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
+        server.expect(requestTo("http://localhost:8181/v1/data/authz/set_active_profile/allow"))
+                .andRespond(withSuccess(response, MediaType.APPLICATION_JSON));
+        OpaAuthorizationClient client = new OpaAuthorizationClient(builder.build());
+
+        assertThatThrownBy(() -> client.setActiveProfileAllowed(setActiveProfileInput()))
+                .isInstanceOf(OpaUnavailableException.class);
+        server.verify();
+    }
+
+    @Test
+    void reportsOpaSetActiveProfileServerErrorsAsUnavailable() {
+        RestClient.Builder builder = RestClient.builder().baseUrl("http://localhost:8181");
+        MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
+        server.expect(requestTo("http://localhost:8181/v1/data/authz/set_active_profile/allow"))
+                .andRespond(withServerError());
+        OpaAuthorizationClient client = new OpaAuthorizationClient(builder.build());
+
+        assertThatThrownBy(() -> client.setActiveProfileAllowed(setActiveProfileInput()))
+                .isInstanceOf(OpaUnavailableException.class)
+                .hasMessage("OPA set active profile request failed");
+        server.verify();
+    }
+
+    private static uk.gov.justice.laa.datauserapi.security.opa.setactiveprofile.SetActiveProfileOpaInput
+            setActiveProfileInput() {
+        return new uk.gov.justice.laa.datauserapi.security.opa.setactiveprofile.SetActiveProfileOpaInput(
+                new uk.gov.justice.laa.datauserapi.security.opa.setactiveprofile.SetActiveProfileOpaInput.Actor(
+                        "EXTERNAL", true),
+                new uk.gov.justice.laa.datauserapi.security.opa.setactiveprofile.SetActiveProfileOpaInput.Target(
+                        true, true, true, "EXTERNAL"));
+    }
 }

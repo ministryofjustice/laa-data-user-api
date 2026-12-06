@@ -18,6 +18,7 @@ import uk.gov.justice.laa.datauserapi.contracts.domain.UserType;
 import uk.gov.justice.laa.datauserapi.contracts.response.CurrentUserPermissionsResponse;
 import uk.gov.justice.laa.datauserapi.security.opa.trial.ProfileTrialInput;
 import uk.gov.justice.laa.datauserapi.security.opa.trial.ProfileTrialDecision;
+import uk.gov.justice.laa.datauserapi.security.opa.setactiveprofile.SetActiveProfileOpaInput;
 
 @Component
 public class OpaAuthorizationClient {
@@ -80,6 +81,25 @@ public class OpaAuthorizationClient {
             throw new OpaUnavailableException("OPA caller permissions response contained an inconsistent decision");
         }
         return allowed ? Optional.of(List.copyOf(permissions)) : Optional.empty();
+    }
+
+    public boolean setActiveProfileAllowed(SetActiveProfileOpaInput input) {
+        JsonNode response;
+        try {
+            response = restClient.post()
+                    .uri("/v1/data/authz/set_active_profile/allow")
+                    .body(Map.of("input", toRequest(input)))
+                    .retrieve()
+                    .body(JsonNode.class);
+        } catch (RestClientException exception) {
+            throw new OpaUnavailableException("OPA set active profile request failed", exception);
+        }
+
+        JsonNode result = response == null ? null : response.get("result");
+        if (result == null || !result.isBoolean()) {
+            throw new OpaUnavailableException("OPA set active profile response did not contain a boolean decision");
+        }
+        return result.booleanValue();
     }
 
     public ProfileTrialDecision profileDecision(ProfileTrialInput input) {
@@ -165,6 +185,20 @@ public class OpaAuthorizationClient {
                 "action", input.action(),
                 "actor", actor,
                 "target", target));
+    }
+
+    private static Map<String, Object> toRequest(SetActiveProfileOpaInput input) {
+        Map<String, Object> target = new LinkedHashMap<>();
+        target.put("exists", input.target().exists());
+        target.put("owned_by_actor", input.target().ownedByActor());
+        target.put("visible_to_actor", input.target().visibleToActor());
+        target.put("user_type", input.target().userType());
+
+        Map<String, Object> actor = Map.of(
+                "user_type", input.actor().userType(),
+                "active_external_profile", input.actor().activeExternalProfile());
+
+        return Map.of("actor", actor, "target", target);
     }
 
 }

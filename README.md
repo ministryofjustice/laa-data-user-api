@@ -362,6 +362,19 @@ The `OPA_URL` environment variable can override the default `http://localhost:81
 passes it to Helm without publishing to S3. The OPA sidecar loads the bundle from a shared local volume.
 This keeps policy data aligned with the deployed image and allows Helm rollback to restore the matching bundle.
 
+### OPA set-active-profile trial
+
+`PATCH /users/{userEntraObjectId}/active-profile` additionally sends the actor's user type and active
+external-profile status, and the target profile's existence, ownership, visibility, and type, to the OPA
+sidecar. OPA applies the self-service, ownership, visibility, and external-profile rules in
+`opa/policies/authz/set_active_profile.rego`, queried at `/v1/data/authz/set_active_profile/allow`. As with
+the lifecycle trial, the existing Java RBAC policy (`SetActiveProfilePolicy`) remains in place; OPA
+(`OpaSetActiveProfilePolicy`) is an additional enforcing gate governed by the same
+`APP_AUTHORIZATION_OPA_ENABLED`/`APP_AUTHORIZATION_LEGACY_POLICIES_ENABLED` flags described above. Both the
+pre-handler check and the post-lock recheck performed after acquiring pessimistic write locks in
+`SetActiveProfileService` run both engines when enabled, so a TOCTOU race cannot bypass either policy. Only a
+JSON boolean `result` is accepted; an unavailable or malformed OPA response fails closed with HTTP 503.
+
 ### Current caller permissions
 
 `GET /current-user/permissions` resolves UI permissions from a validated JWT's `roles` claim,
