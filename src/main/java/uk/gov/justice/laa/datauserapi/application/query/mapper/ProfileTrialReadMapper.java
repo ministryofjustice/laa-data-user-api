@@ -30,7 +30,7 @@ import uk.gov.justice.laa.datauserapi.application.query.shared.repository.Profil
 import uk.gov.justice.laa.datauserapi.contracts.domain.UserType;
 import uk.gov.justice.laa.datauserapi.contracts.dto.PageMetadata;
 import uk.gov.justice.laa.datauserapi.contracts.response.UserProfileDetailView;
-import uk.gov.justice.laa.datauserapi.contracts.response.UserProfileSummaryPage;
+import uk.gov.justice.laa.datauserapi.contracts.response.UserProfileQueryPage;
 import uk.gov.justice.laa.datauserapi.contracts.response.UserProfileSummaryView;
 import uk.gov.justice.laa.datauserapi.contracts.dto.OfficeView;
 import uk.gov.justice.laa.datauserapi.entity.EntraUser;
@@ -58,7 +58,7 @@ public class ProfileTrialReadMapper {
         this.entityManager = entityManager;
     }
 
-    public UserProfileSummaryPage search(ProfileTrialQuery query) {
+    public UserProfileQueryPage search(ProfileTrialQuery query) {
         entityManager.clear();
         var criteria = query.criteria();
         int number = criteria.pageNumber() == null ? 0 : criteria.pageNumber();
@@ -71,7 +71,7 @@ public class ProfileTrialReadMapper {
         var profiles = ids.isEmpty() ? List.<UserProfile>of() : repository.findDetails(ids);
         var byId = profiles.stream().collect(Collectors.toMap(UserProfile::getId, profile -> profile));
         List<UserProfileSummaryView> items = page.stream().map(value -> summary(byId.get(value.getId()))).toList();
-        return new UserProfileSummaryPage(items, new PageMetadata(number, size, page.getTotalElements(), page.getTotalPages()));
+        return new UserProfileQueryPage(items, new PageMetadata(number, size, page.getTotalElements(), page.getTotalPages()));
     }
 
     private record SortDirective(String field, Sort.Direction direction) {}

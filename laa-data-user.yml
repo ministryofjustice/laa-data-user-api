@@ -87,6 +87,7 @@ paths:
         app_id_filter and app_role_id_filter can be used to retrieve a set of users with access to a specified app or app role respectively.
         firm_id can be used to retrieve a set of users with access to a firm, note that will include multi-firm users who may have access to other firms, including as their active profile. To filter by office ID, use the /queries/user-profiles endpoint.
         This endpoint will only return user accounts that the actor user included in the JWT has access to view.
+        sort_by supports userEntraObjectId, email, firstName, lastName, fullName, accountStatus, multiFirmUser, mailOnly, lastSyncedOn, createdDate, lastModifiedDate, firmName, userType and silasStatus, each with an optional asc/desc direction; profileCount cannot be sorted on.
       parameters:
         - $ref: '#/components/parameters/Page'
         - $ref: '#/components/parameters/Size'
@@ -113,7 +114,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/UserAccountSummaryPage'
+                $ref: '#/components/schemas/UserProfileQueryPage'
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -230,7 +231,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/UserProfileSummaryPage'
+                $ref: '#/components/schemas/UserProfileQueryPage'
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -1915,7 +1916,7 @@ components:
           items:
             $ref: '#/components/schemas/UserProfileSummaryView'
 
-    UserProfileSummaryPage:
+    UserProfileQueryPage:
       type: object
       required: [ items, page ]
       properties:

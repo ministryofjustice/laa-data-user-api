@@ -17,7 +17,7 @@ import uk.gov.justice.laa.datauserapi.application.query.profiletrial.ProfileTria
 import uk.gov.justice.laa.datauserapi.contracts.dto.ProfileSearchCriteria;
 import uk.gov.justice.laa.datauserapi.contracts.response.AssignableAppRoleViewList;
 import uk.gov.justice.laa.datauserapi.contracts.response.UserProfileDetailView;
-import uk.gov.justice.laa.datauserapi.contracts.response.UserProfileSummaryPage;
+import uk.gov.justice.laa.datauserapi.contracts.response.UserProfileQueryPage;
 import uk.gov.justice.laa.datauserapi.dto.AuthenticatedEntraUser;
 import uk.gov.justice.laa.datauserapi.security.RequiresReadScope;
 import uk.gov.justice.laa.datauserapi.security.opa.trial.ProfileTrialOperation;
@@ -34,7 +34,7 @@ public class ProfileTrialQueryController {
     }
 
     @GetMapping
-    public UserProfileSummaryPage search(@Valid @ModelAttribute ProfileSearchCriteria criteria,
+    public UserProfileQueryPage search(@Valid @ModelAttribute ProfileSearchCriteria criteria,
                                         @RequestParam MultiValueMap<String, String> parameters,
                                         @AuthenticationPrincipal AuthenticatedEntraUser actor) {
         return handler.handle(query(ProfileTrialOperation.SEARCH, null,

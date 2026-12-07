@@ -9,8 +9,11 @@ import future.keywords.if
 # its UserProfiles) when any of the following hold:
 #   1. the actor is internal, holds VIEW_INTERNAL_USER, and the row is an internal profile;
 #   2. the actor is external, holds VIEW_EXTERNAL_USER, and the row's firm matches the actor's firm;
-#   3. the actor is internal and holds VIEW_EXTERNAL_USER, and the row is a multi-firm user, a
-#      profile-less user, or an external profile.
+#   3. the actor is internal and holds VIEW_EXTERNAL_USER, and the row is a multi-firm user or an
+#      external profile.
+#
+# Profile-less rows (an EntraUser with no UserProfile at all) are never included: this search
+# returns user profiles, and UserProfileSummaryView has nothing to describe for such a row.
 #
 # `input.actor` carries facts already known to the application (the caller's user type,
 # view permissions, and firm). `input.row` is declared unknown: OPA compiles this rule into a
@@ -40,12 +43,6 @@ user_search_include if {
     input.actor.actor_internal
     input.actor.can_view_external_users
     input.row.multi_firm_user == true
-}
-
-user_search_include if {
-    input.actor.actor_internal
-    input.actor.can_view_external_users
-    input.row.has_profile == false
 }
 
 user_search_include if {

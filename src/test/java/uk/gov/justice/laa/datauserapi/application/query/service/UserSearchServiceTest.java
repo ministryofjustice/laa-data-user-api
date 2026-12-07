@@ -10,8 +10,8 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.Pageable;
-import uk.gov.justice.laa.datauserapi.contracts.response.UserAccountSummaryPage;
-import uk.gov.justice.laa.datauserapi.contracts.response.UserAccountSummaryView;
+import uk.gov.justice.laa.datauserapi.contracts.response.UserProfileQueryPage;
+import uk.gov.justice.laa.datauserapi.contracts.response.UserProfileSummaryView;
 import uk.gov.justice.laa.datauserapi.contracts.dto.UserSearchCriteria;
 import uk.gov.justice.laa.datauserapi.application.query.mapper.UserViewMapper;
 import uk.gov.justice.laa.datauserapi.application.query.queryusersearch.SearchUsersQuery;
@@ -28,10 +28,8 @@ import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
-import static org.mockito.Mockito.doReturn;
 
 @ExtendWith(MockitoExtension.class)
 class UserSearchServiceTest {
@@ -61,18 +59,22 @@ class UserSearchServiceTest {
                 .activeProfile(profile)
                 .build();
 
-        EntraUserDto user = mock(EntraUserDto.class);
-        UserAccountSummaryView summary = mock(UserAccountSummaryView.class);
+        EntraUserDto user = EntraUserDto.builder()
+                .entraOid(UUID.randomUUID().toString())
+                .email("user@test.com")
+                .firstName("Josh")
+                .lastName("Halladey")
+                .userProfiles(Set.of())
+                .build();
 
         SearchUsersQuery query = new SearchUsersQuery(criteria());
         Page<EntraUserDto> page = new PageImpl<>(java.util.List.of(user));
 
         when(queryService.searchUsers(any(), any())).thenReturn(page);
-        doReturn(summary).when(userViewMapper).mapToUserAccountSummaryView(user);
 
-        UserAccountSummaryPage result = service.search(query, actor);
+        UserProfileQueryPage result = service.search(query, actor);
 
-        assertThat(result.items()).containsExactly(summary);
+        assertThat(result.items()).extracting(UserProfileSummaryView::email).containsExactly("user@test.com");
         verify(queryService).searchUsers(any(), any());
     }
 
@@ -164,10 +166,10 @@ class UserSearchServiceTest {
                 .build();
 
         UserSearchCriteria criteria = new UserSearchCriteria(
-                0, 500, null,
-                null, null, null, null,
-                null, null, null, null,
-                null, false, false, null, null, false, false
+                0, 500, null, null, null, null, null,
+                null, null, null, null, null,
+                false, null, null,
+                false, null, null, false, false
         );
 
         SearchUsersQuery query = new SearchUsersQuery(criteria);
@@ -185,7 +187,8 @@ class UserSearchServiceTest {
                 null, null, null, null,
                 null, null, null,
                 null, null, null, null,
-                null, false, false, null, null, false, false
+                null, false, null, null,
+                false, null, null, false, false
         );
     }
 

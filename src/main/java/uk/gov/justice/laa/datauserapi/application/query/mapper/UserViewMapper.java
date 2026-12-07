@@ -3,11 +3,12 @@ package uk.gov.justice.laa.datauserapi.application.query.mapper;
 import org.springframework.stereotype.Component;
 import org.springframework.data.domain.Page;
 import uk.gov.justice.laa.datauserapi.contracts.dto.PageMetadata;
-import uk.gov.justice.laa.datauserapi.contracts.response.UserAccountSummaryPage;
 import uk.gov.justice.laa.datauserapi.contracts.dto.AppRoleView;
 import uk.gov.justice.laa.datauserapi.contracts.dto.OfficeView;
 import uk.gov.justice.laa.datauserapi.contracts.response.UserAccountSummaryView;
 import uk.gov.justice.laa.datauserapi.contracts.response.UserProfileDetailView;
+import uk.gov.justice.laa.datauserapi.contracts.response.UserProfileQueryPage;
+import uk.gov.justice.laa.datauserapi.contracts.response.UserProfileSummaryView;
 import uk.gov.justice.laa.datauserapi.contracts.response.UserView;
 
 import uk.gov.justice.laa.datauserapi.dto.AppRoleDto;
@@ -26,10 +27,37 @@ import java.util.UUID;
 @Component
 public class UserViewMapper {
 
-    public UserAccountSummaryPage mapToSummaryPage(Page<EntraUserDto> page) {
-        return new UserAccountSummaryPage(
-                page.getContent().stream().map(this::mapToUserAccountSummaryView).toList(),
+    /**
+     * Maps a page of user accounts to the profile-level summary shape shared with
+     * {@code /api/v1/queries/user-profiles}, derived from each user's active profile
+     * (or, failing that, their first profile).
+     */
+    public UserProfileQueryPage mapToUserProfileQueryPage(Page<EntraUserDto> page) {
+        return new UserProfileQueryPage(
+                page.getContent().stream().map(this::mapToUserProfileSummaryView).toList(),
                 new PageMetadata(page.getNumber(), page.getSize(), page.getTotalElements(), page.getTotalPages()));
+    }
+
+    private UserProfileSummaryView mapToUserProfileSummaryView(EntraUserDto user) {
+        UserProfileDto profile = user.getUserProfiles().stream()
+                .filter(UserProfileDto::isActiveProfile)
+                .findFirst()
+                .or(() -> user.getUserProfiles().stream().findFirst())
+                .orElse(null);
+
+        String fullName = user.getFirstName() + " " + user.getLastName();
+
+        if (profile == null) {
+            return new UserProfileSummaryView(null, false, null, user.getEmail(), fullName, "", "",
+                    user.isMultiFirmUser(), user.getUserAccountStatus(), null, false);
+        }
+
+        String firmName = profile.getFirm() == null ? "" : profile.getFirm().getName();
+        String firmId = profile.getFirm() == null ? "" : profile.getFirm().getId().toString();
+
+        return new UserProfileSummaryView(profile.getId(), profile.isActiveProfile(), profile.getUserType(),
+                user.getEmail(), fullName, firmName, firmId, user.isMultiFirmUser(), user.getUserAccountStatus(),
+                profile.getSilasStatus(), !profile.getAppRoles().isEmpty());
     }
 
     public UserView mapToUserView(EntraUserDto user) {
@@ -155,22 +183,5 @@ public class UserViewMapper {
         }
         return AppRoleUserType.EXTERNAL;
     }
-
-    public UserAccountSummaryView mapToUserAccountSummaryView(
-            EntraUserDto user) {
-
-        return new UserAccountSummaryView(
-                user.getEntraOid(),
-                user.getEmail(),
-                user.getFirstName(),
-                user.getLastName(),
-                user.getUserAccountStatus(),
-                user.isMultiFirmUser(),
-                user.isMailOnly(),
-                user.getLastSyncedOn(),
-                user.getCreatedDate(),
-                user.getLastModified(),
-                user.getUserProfiles().size()
-        );
-    }
 }
+

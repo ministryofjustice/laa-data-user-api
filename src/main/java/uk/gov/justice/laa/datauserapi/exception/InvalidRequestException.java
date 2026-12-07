@@ -7,7 +7,8 @@ public class InvalidRequestException extends IllegalArgumentException
         INVALID_PROFILE_SORT,
         INVALID_ROLE_UPDATE,
         INVALID_DEACTIVATION_REASON,
-        INVALID_FIRM_SORT
+        INVALID_FIRM_SORT,
+        INVALID_USER_SORT
     }
 
     private final Reason reason;

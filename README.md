@@ -446,11 +446,19 @@ handler returns an empty page), or `Conditional` (a UCAST query fragment that mu
 `UcastPredicateTranslator` is a generic, field-scoped translator from UCAST (`and`/`or`/`not` compounds and
 `eq`/`ne`/`in`/`nin`/`lt`/`lte`/`gt`/`gte`/`contains`/`startswith`/`endswith` field operators) into JPA
 Criteria `Predicate`s; it fails closed if OPA returns a field name or operator the caller has not explicitly
-bound. `UserSearchSpecificationMapper` binds the four fields this policy can emit (`row.user_type`,
-`row.firm_id`, `row.multi_firm_user`, `row.has_profile`) to the corresponding JPA paths, coercing UCAST's
+bound. `UserSearchSpecificationMapper` binds the three fields this policy can emit (`row.user_type`,
+`row.firm_id`, `row.multi_firm_user`) to the corresponding JPA paths, coercing UCAST's
 string/boolean scalars into the target Java types (enum, `UUID`), and combines the resulting visibility
 predicate with the existing free-text, firm, user-type, status, and app-role search filters in a single
 `Specification<EntraUser>`, preserving `SELECT DISTINCT`/`COUNT(DISTINCT)` semantics via `query.distinct(true)`.
+Profile-less `EntraUser` rows (no `UserProfile` at all) are never returned by this search: the
+specification unconditionally requires a joined `UserProfile` row, independent of the visibility
+filter (including `AllowAll`), since `UserProfileSummaryView` has no profile to describe for them.
+`multi_firm_users_filter=true` restricts results to `EntraUser`s flagged `multiFirmUser`.
+`firm_admin_filter=true` restricts results to users whose active profile holds an `AppRole` with
+`authzRole=true` and name `FIRM_USER_MANAGER` (`AuthzRole.FIRM_USER_MANAGER`), checked via an `EXISTS`
+subquery to avoid row duplication from the many-to-many `appRoles` join. Both filters combine with
+every other search predicate and the visibility filter using AND.
 `EntraUserQueryRepository` now exposes `findAll(Specification<EntraUser>, Pageable)` rather than the removed
 JPQL `searchUsers` queries. `CanSearchUsersPolicy`'s own RBAC check (whether the actor may call this endpoint
 at all) is unchanged by this work; only the row-level visibility filtering it previously expressed in JPQL has

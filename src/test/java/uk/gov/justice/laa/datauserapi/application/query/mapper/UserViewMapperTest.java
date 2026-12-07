@@ -3,8 +3,12 @@ package uk.gov.justice.laa.datauserapi.application.query.mapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageImpl;
 import uk.gov.justice.laa.datauserapi.contracts.domain.UserAccountStatus;
 import uk.gov.justice.laa.datauserapi.contracts.response.UserAccountSummaryView;
+import uk.gov.justice.laa.datauserapi.contracts.response.UserProfileQueryPage;
+import uk.gov.justice.laa.datauserapi.contracts.response.UserProfileSummaryView;
 import uk.gov.justice.laa.datauserapi.contracts.response.UserView;
 import uk.gov.justice.laa.datauserapi.dto.AppDto;
 import uk.gov.justice.laa.datauserapi.dto.AppRoleDto;
@@ -145,10 +149,18 @@ class UserViewMapperTest {
     }
 
     @Test
-    void shouldMapSummaryView() {
+    void shouldMapProfileSummaryView() {
 
-        UserProfileDto profile1 = UserProfileDto.builder().id(UUID.randomUUID()).build();
-        UserProfileDto profile2 = UserProfileDto.builder().id(UUID.randomUUID()).build();
+        FirmDto firm = FirmDto.builder().id(UUID.randomUUID()).name("Test Firm").build();
+
+        UserProfileDto activeProfile = UserProfileDto.builder()
+                .id(UUID.randomUUID())
+                .activeProfile(true)
+                .userType(UserType.EXTERNAL)
+                .firm(firm)
+                .appRoles(List.of())
+                .build();
+        UserProfileDto otherProfile = UserProfileDto.builder().id(UUID.randomUUID()).activeProfile(false).build();
 
         EntraUserDto dto = new EntraUserDto();
         dto.setEntraOid("oid");
@@ -156,16 +168,38 @@ class UserViewMapperTest {
         dto.setFirstName("Josh");
         dto.setLastName("Halladey");
         dto.setUserAccountStatus(UserAccountStatus.ACTIVE);
-        dto.setUserProfiles(Set.of(profile1, profile2));
+        dto.setUserProfiles(Set.of(activeProfile, otherProfile));
 
-        UserAccountSummaryView result =
-                mapper.mapToUserAccountSummaryView(dto);
+        Page<EntraUserDto> page = new PageImpl<>(List.of(dto));
+        UserProfileQueryPage result = mapper.mapToUserProfileQueryPage(page);
 
-        assertEquals("oid", result.userEntraObjectId());
-        assertEquals("user@test.com", result.email());
-        assertEquals("Josh", result.firstName());
-        assertEquals("Halladey", result.lastName());
-        assertEquals(2, result.profileCount());
+        UserProfileSummaryView view = result.items().getFirst();
+        assertEquals(activeProfile.getId(), view.userProfileId());
+        assertEquals("user@test.com", view.email());
+        assertEquals("Josh Halladey", view.fullName());
+        assertEquals("Test Firm", view.firmName());
+        assertEquals(firm.getId().toString(), view.firmId());
+        assertEquals(UserType.EXTERNAL, view.userType());
+        assertEquals(1, result.page().totalElements());
+    }
+
+    @Test
+    void shouldMapProfileSummaryViewWithoutProfile() {
+
+        EntraUserDto dto = new EntraUserDto();
+        dto.setEntraOid("oid");
+        dto.setEmail("user@test.com");
+        dto.setFirstName("Josh");
+        dto.setLastName("Halladey");
+        dto.setUserAccountStatus(UserAccountStatus.ACTIVATION_REQUIRED);
+        dto.setUserProfiles(Set.of());
+
+        UserProfileSummaryView view = mapper.mapToUserProfileQueryPage(new PageImpl<>(List.of(dto))).items().getFirst();
+
+        assertEquals(null, view.userProfileId());
+        assertEquals("user@test.com", view.email());
+        assertEquals("", view.firmName());
+        assertEquals("", view.firmId());
     }
 
     @Test

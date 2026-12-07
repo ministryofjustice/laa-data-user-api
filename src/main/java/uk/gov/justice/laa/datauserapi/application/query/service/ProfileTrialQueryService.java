@@ -8,7 +8,7 @@ import uk.gov.justice.laa.datauserapi.application.query.profiletrial.ProfileTria
 import uk.gov.justice.laa.datauserapi.application.shared.mapper.ProfileTrialRoleViewMapper;
 import uk.gov.justice.laa.datauserapi.contracts.response.AssignableAppRoleViewList;
 import uk.gov.justice.laa.datauserapi.contracts.response.UserProfileDetailView;
-import uk.gov.justice.laa.datauserapi.contracts.response.UserProfileSummaryPage;
+import uk.gov.justice.laa.datauserapi.contracts.response.UserProfileQueryPage;
 import uk.gov.justice.laa.datauserapi.security.opa.trial.ProfileTrialInput;
 import java.util.Comparator;
 import java.util.LinkedHashSet;
@@ -27,7 +27,7 @@ public class ProfileTrialQueryService {
         this.roleMapper = roleMapper;
     }
 
-    public UserProfileSummaryPage search(ProfileTrialQuery query) {
+    public UserProfileQueryPage search(ProfileTrialQuery query) {
         return mapper.search(query);
     }
 

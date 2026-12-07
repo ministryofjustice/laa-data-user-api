@@ -51,6 +51,12 @@ public record UserSearchCriteria(
         @BindParam("never_activated_filter")
         Boolean neverActivatedFilter,
 
+        @BindParam("multi_firm_users_filter")
+        Boolean multiFirmUsersFilter,
+
+        @BindParam("firm_admin_filter")
+        Boolean firmAdminFilter,
+
         Boolean actorInternal,
         Boolean actorExternal,
         UUID actorFirmId,

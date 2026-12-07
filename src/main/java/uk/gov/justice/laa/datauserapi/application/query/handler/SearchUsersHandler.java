@@ -4,12 +4,12 @@ import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 import uk.gov.justice.laa.datauserapi.application.query.queryusersearch.SearchUsersQuery;
 import uk.gov.justice.laa.datauserapi.application.query.service.UserSearchService;
-import uk.gov.justice.laa.datauserapi.contracts.response.UserAccountSummaryPage;
+import uk.gov.justice.laa.datauserapi.contracts.response.UserProfileQueryPage;
 import uk.gov.justice.laa.datauserapi.dto.AuthenticatedEntraUser;
 
 @Component
 @Transactional(readOnly = true)
-public class SearchUsersHandler implements QueryHandler<SearchUsersQuery, UserAccountSummaryPage> {
+public class SearchUsersHandler implements QueryHandler<SearchUsersQuery, UserProfileQueryPage> {
 
     private final UserSearchService service;
 
@@ -17,7 +17,7 @@ public class SearchUsersHandler implements QueryHandler<SearchUsersQuery, UserAc
         this.service = service;
     }
 
-    public UserAccountSummaryPage handle(SearchUsersQuery query, AuthenticatedEntraUser actor) {
+    public UserProfileQueryPage handle(SearchUsersQuery query, AuthenticatedEntraUser actor) {
         return service.search(query, actor);
     }
 }

@@ -1,6 +1,7 @@
 package uk.gov.justice.laa.datauserapi.application.query.mapper;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.catchThrowable;
 
 import java.util.List;
 import java.util.Map;
@@ -32,6 +33,8 @@ import jakarta.persistence.EntityManagerFactory;
 import uk.gov.justice.laa.datauserapi.application.query.shared.repository.EntraUserQueryRepository;
 import uk.gov.justice.laa.datauserapi.contracts.dto.UserSearchCriteria;
 import uk.gov.justice.laa.datauserapi.entity.EntraUser;
+import uk.gov.justice.laa.datauserapi.exception.InvalidRequestException;
+import uk.gov.justice.laa.datauserapi.model.AuthzRole;
 import uk.gov.justice.laa.datauserapi.security.opa.usersearch.UcastNode;
 import uk.gov.justice.laa.datauserapi.security.opa.usersearch.UserSearchVisibilityFilter;
 
@@ -85,6 +88,12 @@ class UserSearchSpecificationMapperIntegrationTest {
 
         insertUser(MULTI_FIRM_EXTERNAL_FIRM_A_USER, "multiFirm", true);
         insertProfile(MULTI_FIRM_EXTERNAL_FIRM_A_USER, "EXTERNAL", FIRM_A);
+        // A second, inactive profile under a different firm/user type/status: sorting must use only
+        // the active profile above (matching what UserProfileSummaryView displays for this user), not
+        // this one, otherwise a multi-profile user's position would not reflect their displayed values.
+        // Keep userType EXTERNAL (matching the active profile) so this fixture doesn't also satisfy
+        // user_type == INTERNAL visibility predicates used by other tests in this class.
+        insertInactiveProfile(MULTI_FIRM_EXTERNAL_FIRM_A_USER, "EXTERNAL", FIRM_B, "ACTIVATION_REQUIRED");
     }
 
     @Test
@@ -112,27 +121,25 @@ class UserSearchSpecificationMapperIntegrationTest {
     void internalActorWithOnlyExternalPermissionExcludesSingleFirmInternalRows() {
         UserSearchVisibilityFilter visibility = new UserSearchVisibilityFilter.Conditional(new UcastNode.Compound("or", List.of(
                 new UcastNode.Field("row.multi_firm_user", "eq", true),
-                new UcastNode.Field("row.has_profile", "eq", false),
                 new UcastNode.Field("row.user_type", "eq", "EXTERNAL"))));
 
         Page<EntraUser> result = search(visibility);
 
         assertThat(result.getContent()).extracting(EntraUser::getId).containsExactlyInAnyOrder(
-                EXTERNAL_FIRM_A_USER, EXTERNAL_FIRM_B_USER, PROFILE_LESS_USER, MULTI_FIRM_EXTERNAL_FIRM_A_USER);
+                EXTERNAL_FIRM_A_USER, EXTERNAL_FIRM_B_USER, MULTI_FIRM_EXTERNAL_FIRM_A_USER);
     }
 
     @Test
-    void internalActorWithBothPermissionsSeesEveryRow() {
+    void internalActorWithBothPermissionsSeesEveryRowThatHasProfile() {
         UserSearchVisibilityFilter visibility = new UserSearchVisibilityFilter.Conditional(new UcastNode.Compound("or", List.of(
                 new UcastNode.Field("row.user_type", "eq", "INTERNAL"),
                 new UcastNode.Field("row.multi_firm_user", "eq", true),
-                new UcastNode.Field("row.has_profile", "eq", false),
                 new UcastNode.Field("row.user_type", "eq", "EXTERNAL"))));
 
         Page<EntraUser> result = search(visibility);
 
         assertThat(result.getContent()).extracting(EntraUser::getId).containsExactlyInAnyOrder(
-                INTERNAL_USER, EXTERNAL_FIRM_A_USER, EXTERNAL_FIRM_B_USER, PROFILE_LESS_USER, MULTI_FIRM_EXTERNAL_FIRM_A_USER);
+                INTERNAL_USER, EXTERNAL_FIRM_A_USER, EXTERNAL_FIRM_B_USER, MULTI_FIRM_EXTERNAL_FIRM_A_USER);
     }
 
     @Test
@@ -146,13 +153,164 @@ class UserSearchSpecificationMapperIntegrationTest {
                 .containsExactlyInAnyOrder(EXTERNAL_FIRM_A_USER, MULTI_FIRM_EXTERNAL_FIRM_A_USER);
     }
 
+    @Test
+    void profileLessUserIsNeverReturnedRegardlessOfVisibility() {
+        // Scoped to the presence of a user profile, independent of actor visibility: even AllowAll
+        // (no visibility restriction at all) must not return an EntraUser with no UserProfile.
+        UserSearchCriteria criteria = criteria(null);
+
+        Page<EntraUser> result = repository.findAll(mapper.specification(criteria, new UserSearchVisibilityFilter.AllowAll()),
+                PageRequest.of(0, 100));
+
+        assertThat(result.getContent()).extracting(EntraUser::getId).doesNotContain(PROFILE_LESS_USER);
+    }
+
+    @Test
+    void multiFirmUsersFilterReturnsOnlyMultiFirmFlaggedUsers() {
+        UserSearchCriteria criteria = criteriaWithFilters(true, null);
+
+        Page<EntraUser> result = repository.findAll(mapper.specification(criteria, new UserSearchVisibilityFilter.AllowAll()),
+                PageRequest.of(0, 100));
+
+        assertThat(result.getContent()).extracting(EntraUser::getId)
+                .containsExactly(MULTI_FIRM_EXTERNAL_FIRM_A_USER);
+    }
+
+    @Test
+    void firmAdminFilterReturnsOnlyUsersWithFirmUserManagerRoleOnActiveProfile() {
+        grantFirmUserManagerRole(EXTERNAL_FIRM_A_USER);
+        UserSearchCriteria criteria = criteriaWithFilters(null, true);
+
+        Page<EntraUser> result = repository.findAll(mapper.specification(criteria, new UserSearchVisibilityFilter.AllowAll()),
+                PageRequest.of(0, 100));
+
+        assertThat(result.getContent()).extracting(EntraUser::getId)
+                .containsExactly(EXTERNAL_FIRM_A_USER);
+    }
+
+    @Test
+    void fullNameSortOrdersByFirstNameThenLastName() {
+        UserSearchCriteria criteria = criteria(null, List.of("fullName,asc"));
+
+        Page<EntraUser> result = repository.findAll(mapper.specification(criteria, new UserSearchVisibilityFilter.AllowAll()),
+                PageRequest.of(0, 100));
+
+        // Profile-less users are excluded from this search entirely.
+        assertThat(result.getContent()).extracting(EntraUser::getFirstName)
+                .containsExactly("externalA", "externalB", "internal", "multiFirm");
+    }
+
+    @Test
+    void fullNameSortAsTwoSeparateParamsOrdersByFirstNameThenLastName() {
+        UserSearchCriteria criteria = criteria(null, List.of("fullName", "asc"));
+
+        Page<EntraUser> result = repository.findAll(mapper.specification(criteria, new UserSearchVisibilityFilter.AllowAll()),
+                PageRequest.of(0, 100));
+
+        assertThat(result.getContent()).extracting(EntraUser::getFirstName)
+                .containsExactly("externalA", "externalB", "internal", "multiFirm");
+    }
+
+    @Test
+    void firmNameSortOrdersByJoinedFirmName() {
+        UserSearchCriteria criteria = criteria(null, List.of("firmName,asc"));
+
+        Page<EntraUser> result = repository.findAll(mapper.specification(criteria, new UserSearchVisibilityFilter.AllowAll()),
+                PageRequest.of(0, 100));
+
+        // Internal users have no joined firm (null firm name sorts first in Postgres asc); Firm A
+        // before Firm B for the remaining external/multi-firm rows.
+        assertThat(result.getContent()).extracting(EntraUser::getId)
+                .containsSubsequence(EXTERNAL_FIRM_A_USER, EXTERNAL_FIRM_B_USER);
+    }
+
+    @Test
+    void firmNameSortUsesTheActiveProfileNotAnyInactiveProfile() {
+        // MULTI_FIRM_EXTERNAL_FIRM_A_USER's active profile is Firm A; its inactive profile is Firm B.
+        // If sorting aggregated MIN(firmName) across every profile, its effective value would be
+        // "Firm B" (alphabetically smallest), not "Firm A" as actually shown for its active profile.
+        UserSearchCriteria criteria = criteria(null, List.of("firmName,desc"));
+
+        Page<EntraUser> result = repository.findAll(mapper.specification(criteria, new UserSearchVisibilityFilter.AllowAll()),
+                PageRequest.of(0, 100));
+
+        assertThat(result.getContent()).extracting(EntraUser::getId)
+                .containsSubsequence(EXTERNAL_FIRM_B_USER, EXTERNAL_FIRM_A_USER, MULTI_FIRM_EXTERNAL_FIRM_A_USER);
+    }
+
+    @Test
+    void userTypeSortOrdersByBusinessPriorityNotAlphabetically() {
+        UserSearchCriteria criteria = criteria(null, List.of("userType,asc"));
+
+        Page<EntraUser> result = repository.findAll(mapper.specification(criteria, new UserSearchVisibilityFilter.AllowAll()),
+                PageRequest.of(0, 100));
+
+        // Priority 1: external, single-firm; priority 2: external, multi-firm; priority 3: internal.
+        assertThat(result.getContent()).extracting(EntraUser::getId)
+                .containsSubsequence(EXTERNAL_FIRM_A_USER, MULTI_FIRM_EXTERNAL_FIRM_A_USER, INTERNAL_USER);
+    }
+
+    @Test
+    void silasStatusSortOrdersByActiveProfileSilasStatus() {
+        // MULTI_FIRM_EXTERNAL_FIRM_A_USER's active profile is COMPLETE; its inactive profile is
+        // ACTIVATION_REQUIRED, which must not influence the sort position.
+        UserSearchCriteria criteria = criteria(null, List.of("silasStatus,desc"));
+
+        Page<EntraUser> result = repository.findAll(mapper.specification(criteria, new UserSearchVisibilityFilter.AllowAll()),
+                PageRequest.of(0, 100));
+
+        assertThat(result.getContent()).hasSize(4);
+        assertThat(result.getContent()).extracting(EntraUser::getId)
+                .containsSubsequence(EXTERNAL_FIRM_A_USER, MULTI_FIRM_EXTERNAL_FIRM_A_USER);
+    }
+
+    @Test
+    void firmNameSortDescOrdersByJoinedFirmNameDescending() {
+        UserSearchCriteria criteria = criteria(null, List.of("firmName,desc"));
+
+        Page<EntraUser> result = repository.findAll(mapper.specification(criteria, new UserSearchVisibilityFilter.AllowAll()),
+                PageRequest.of(0, 100));
+
+        assertThat(result.getContent()).extracting(EntraUser::getId)
+                .containsSubsequence(EXTERNAL_FIRM_B_USER, EXTERNAL_FIRM_A_USER);
+    }
+
+    @Test
+    void userTypeSortDescOrdersByBusinessPriorityReversed() {
+        UserSearchCriteria criteria = criteria(null, List.of("userType,desc"));
+
+        Page<EntraUser> result = repository.findAll(mapper.specification(criteria, new UserSearchVisibilityFilter.AllowAll()),
+                PageRequest.of(0, 100));
+
+        assertThat(result.getContent()).extracting(EntraUser::getId)
+                .containsSubsequence(INTERNAL_USER, MULTI_FIRM_EXTERNAL_FIRM_A_USER, EXTERNAL_FIRM_A_USER);
+    }
+
+    @Test
+    void unsupportedSortFieldThrowsInvalidRequestException() {
+        UserSearchCriteria criteria = criteria(null, List.of("profileCount,asc"));
+
+        assertThat(catchThrowable(
+                        () -> mapper.specification(criteria, new UserSearchVisibilityFilter.AllowAll())))
+                .isInstanceOf(InvalidRequestException.class);
+    }
+
     private Page<EntraUser> search(UserSearchVisibilityFilter visibility) {
         return repository.findAll(mapper.specification(criteria(null), visibility), PageRequest.of(0, 100));
     }
 
     private UserSearchCriteria criteria(String firmCode) {
-        return new UserSearchCriteria(null, null, null, null, null, null, firmCode, null, null, null,
-                null, null, null, null, null, null, null, null);
+        return criteria(firmCode, null);
+    }
+
+    private UserSearchCriteria criteria(String firmCode, List<String> sortBy) {
+        return new UserSearchCriteria(null, null, sortBy, null, null, null, firmCode, null, null, null,
+                null, null, null, null, null, null, null, null, null, null);
+    }
+
+    private UserSearchCriteria criteriaWithFilters(Boolean multiFirmUsersFilter, Boolean firmAdminFilter) {
+        return new UserSearchCriteria(null, null, null, null, null, null, null, null, null, null,
+                null, null, null, multiFirmUsersFilter, firmAdminFilter, null, null, null, null, null);
     }
 
     private void insertUser(UUID id, String name, boolean multiFirmUser) {
@@ -167,6 +325,29 @@ class UserSearchSpecificationMapperIntegrationTest {
             INSERT INTO user_profile (id, entra_user_id, user_type, active_profile, firm_id, silas_status)
             VALUES (?, ?, ?, TRUE, ?, 'COMPLETE')
             """, UUID.randomUUID(), userId, userType, firmId);
+    }
+
+    private void insertInactiveProfile(UUID userId, String userType, UUID firmId, String silasStatus) {
+        jdbc.update("""
+            INSERT INTO user_profile (id, entra_user_id, user_type, active_profile, firm_id, silas_status)
+            VALUES (?, ?, ?, FALSE, ?, ?)
+            """, UUID.randomUUID(), userId, userType, firmId, silasStatus);
+    }
+
+    private void grantFirmUserManagerRole(UUID userId) {
+        UUID appId = UUID.randomUUID();
+        UUID appRoleId = UUID.randomUUID();
+        UUID activeProfileId = jdbc.queryForObject(
+                "SELECT id FROM user_profile WHERE entra_user_id = ? AND active_profile = TRUE", UUID.class, userId);
+        jdbc.update("""
+            INSERT INTO app (id, name, enabled) VALUES (?, 'App', TRUE)
+            """, appId);
+        jdbc.update("""
+            INSERT INTO app_role (id, name, ordinal, app_id, authz_role, legacy_sync)
+            VALUES (?, ?, 0, ?, TRUE, FALSE)
+            """, appRoleId, AuthzRole.FIRM_USER_MANAGER.getRoleName(), appId);
+        jdbc.update("INSERT INTO user_profile_app_role (user_profile_id, app_role_id) VALUES (?, ?)",
+                activeProfileId, appRoleId);
     }
 
     @Configuration
