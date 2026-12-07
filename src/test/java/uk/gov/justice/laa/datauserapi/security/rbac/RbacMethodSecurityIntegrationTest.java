@@ -57,6 +57,7 @@ import uk.gov.justice.laa.datauserapi.application.command.useraccount.BulkDeacti
 import uk.gov.justice.laa.datauserapi.application.command.useraccount.DeactivateUserCommand;
 import uk.gov.justice.laa.datauserapi.application.command.useraccount.DeleteUserCommand;
 import uk.gov.justice.laa.datauserapi.application.command.useraccount.ReactivateUserCommand;
+import uk.gov.justice.laa.datauserapi.application.command.approle.UpdateRoleAssignmentRestrictionsCommand;
 import uk.gov.justice.laa.datauserapi.application.command.ccms.TriggerCcmsRoleSyncCommand;
 import uk.gov.justice.laa.datauserapi.application.command.userprofile.RefreshSilasStatusCommand;
 import uk.gov.justice.laa.datauserapi.application.command.userprofile.UpdateUserProfileOfficesCommand;
@@ -318,6 +319,11 @@ class RbacMethodSecurityIntegrationTest {
         }
 
         @Bean
+        FakeUpdateRoleAssignmentRestrictionsHandler fakeUpdateRoleAssignmentRestrictionsHandler() {
+            return new FakeUpdateRoleAssignmentRestrictionsHandler();
+        }
+
+        @Bean
         FakeUpdateOfficesHandler fakeUpdateOfficesHandler() {
             return new FakeUpdateOfficesHandler();
         }
@@ -356,6 +362,14 @@ class RbacMethodSecurityIntegrationTest {
         @Override
         public CommandResult handle(RefreshSilasStatusCommand command, AuthenticatedEntraUser actor) {
             return CommandResult.success("refresh");
+        }
+    }
+
+    static class FakeUpdateRoleAssignmentRestrictionsHandler
+            implements CommandHandler<UpdateRoleAssignmentRestrictionsCommand, CommandResult> {
+        @Override
+        public CommandResult handle(UpdateRoleAssignmentRestrictionsCommand command, AuthenticatedEntraUser actor) {
+            return CommandResult.success("restrictions");
         }
     }
 
@@ -442,6 +456,9 @@ class RbacMethodSecurityIntegrationTest {
 
     @Autowired
     private FakeRefreshHandler refreshHandler;
+
+    @Autowired
+    private FakeUpdateRoleAssignmentRestrictionsHandler updateRoleAssignmentRestrictionsHandler;
 
     @Autowired
     private TriggerCcmsRoleSyncHandler ccmsRoleSyncHandler;
@@ -917,6 +934,20 @@ class RbacMethodSecurityIntegrationTest {
                 .isInstanceOf(AccessDeniedException.class);
         assertThat(refreshHandler.handle(new RefreshSilasStatusCommand(),
                 RbacTestActors.actorWith(Permission.UPDATE_USER_PROFILE_SILAS_STATUS)).success()).isTrue();
+    }
+
+    @Test
+    void updateRoleAssignmentRestrictionsRequiresItsPermission() {
+        authenticate();
+        UpdateRoleAssignmentRestrictionsCommand command = UpdateRoleAssignmentRestrictionsCommand.builder()
+                .assignableRoleId(UUID.randomUUID())
+                .assigningRoleIds(Set.of())
+                .build();
+
+        assertThatThrownBy(() -> updateRoleAssignmentRestrictionsHandler.handle(command, RbacTestActors.actorWith()))
+                .isInstanceOf(AccessDeniedException.class);
+        assertThat(updateRoleAssignmentRestrictionsHandler.handle(command,
+                RbacTestActors.actorWith(Permission.EDIT_LAA_APP_ROLE_ASSIGN_RESTRICTIONS)).success()).isTrue();
     }
 
     @Test
