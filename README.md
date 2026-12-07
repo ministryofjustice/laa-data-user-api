@@ -334,6 +334,40 @@ filtering), which were only ported into open-source OPA from v1.9.0 onward and d
 previously pinned 0.68.0 release. The existing Rego policies under `opa/policies` already use the
 `future.keywords` style supported unchanged by OPA 1.x, so no policy syntax changes were required.
 
+### OPA decision logs
+
+The sidecar emits a decision log to its own stdout (as structured JSON, consistent with `--log-format=json`)
+for every policy query it serves, controlled by the `--set=decision_logs.console=...` sidecar arg (Helm
+value `opa.decisionLogs.consoleEnabled`, default `true`). No remote decision log service is configured;
+logs stay in the pod's own log stream alongside the application container's. Disabling the value removes the
+flag's effect by setting it to `false`, turning decision logging off entirely without changing the bundle
+or any other sidecar behaviour.
+
+Before a decision is logged, OPA queries `data.system.log.mask` (`opa/policies/system/log.rego`) and applies
+any returned JSON Patch-style operations to the event. This policy redacts the `entra_oid` identifiers sent in
+the lifecycle trial's `actor`/`target` facts (`opa/policies/authz/lifecycle.rego`), replacing each with
+`"**REDACTED**"` rather than removing it, so a log reader can see masking occurred without exposing the
+underlying Entra object identifier. The event's `masked` array lists the JSON pointer paths that were
+redacted. Other policies in this bundle do not send `entra_oid`, so the mask is a no-op for them; new
+policies that introduce further identifier-like or otherwise sensitive fields should extend
+`system.log.mask` rather than relying on callers to withhold them. `opa/tests/system/log_test.rego` covers
+the masking rule directly, independent of any specific policy's input shape.
+
+The bundle's `.manifest` declares `roots: ["authz", "filters", "system"]`; `system` must remain listed for
+`opa build` to accept `opa/policies/system/log.rego` (OPA rejects any module whose package falls outside
+the declared roots).
+
+Each OPA decision log entry also carries the application's own request correlation ID, so a decision can be
+joined back to the exact application log lines that produced it. `CorrelationIdFilter` assigns a
+`correlationId` to every inbound request (reusing an incoming `X-Correlation-ID` header when present, or
+generating a UUID) and stores it in MDC/the Logstash-encoded application logs. `OpaRestClientConfiguration`
+reads that same MDC value and attaches it as an `X-Correlation-ID` header on every outgoing OPA request, and
+the sidecar is configured with `--set=decision_logs.request_context.http.headers[0]={{ .Values.opa.decisionLogs.correlationIdHeader }}`
+(Helm value `opa.decisionLogs.correlationIdHeader`, default `X-Correlation-ID`) so OPA copies that header's
+value into each decision log event under `request_context.http.headers["X-Correlation-ID"]`. No Rego policy
+input or masking change was needed for this, since OPA's `request_context.http.headers` config captures the
+header independently of what a policy's `input` contains.
+
 ### OPA lifecycle trial
 
 Deactivate and reactivate commands additionally send the actor's role and permission context and the target's
