@@ -186,7 +186,7 @@ jobs:
               docker run --rm --user "$(id -u):$(id -g)" \
                 --volume "$GITHUB_WORKSPACE/opa/policies:/policies:ro" \
                 --volume "$bundle_dir:/bundle" \
-                openpolicyagent/opa:0.68.0 build -b -o /bundle/bundle.tar.gz /policies
+                openpolicyagent/opa:1.23.0 build -b -o /bundle/bundle.tar.gz /policies
               bundle_ref=$(sha256sum "$bundle_dir/bundle.tar.gz" | cut -d ' ' -f1)
               bundle_args+=(
                 --set-string "opa.bundleRef=$bundle_ref"

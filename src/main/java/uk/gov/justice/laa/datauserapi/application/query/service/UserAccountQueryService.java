@@ -6,12 +6,14 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import uk.gov.justice.laa.datauserapi.application.query.dto.AccountStatusHistoryView;
 import uk.gov.justice.laa.datauserapi.application.query.dto.UserAccountStatusView;
+import uk.gov.justice.laa.datauserapi.application.query.mapper.UserSearchSpecificationMapper;
 import uk.gov.justice.laa.datauserapi.contracts.dto.UserSearchCriteria;
 import uk.gov.justice.laa.datauserapi.application.query.shared.repository.EntraUserQueryRepository;
 import uk.gov.justice.laa.datauserapi.application.query.shared.repository.UserAccountQueryRepository;
 import uk.gov.justice.laa.datauserapi.dto.EntraUserDto;
 import uk.gov.justice.laa.datauserapi.application.query.mapper.UserAccountQueryMapper;
 import uk.gov.justice.laa.datauserapi.exception.UserNotFoundException;
+import uk.gov.justice.laa.datauserapi.security.opa.usersearch.UserSearchVisibilityFilter;
 
 import java.util.List;
 import java.util.Optional;
@@ -24,13 +26,19 @@ public class UserAccountQueryService {
     private final UserAccountQueryRepository queryRepository;
     private final EntraUserQueryRepository userRepository;
     private final UserAccountQueryMapper mapper;
+    private final UserSearchVisibilityResolver visibilityResolver;
+    private final UserSearchSpecificationMapper specificationMapper;
 
     public UserAccountQueryService(UserAccountQueryRepository queryRepository,
                                    EntraUserQueryRepository userRepository,
-                                   UserAccountQueryMapper mapper) {
+                                   UserAccountQueryMapper mapper,
+                                   UserSearchVisibilityResolver visibilityResolver,
+                                   UserSearchSpecificationMapper specificationMapper) {
         this.queryRepository = queryRepository;
         this.userRepository = userRepository;
         this.mapper = mapper;
+        this.visibilityResolver = visibilityResolver;
+        this.specificationMapper = specificationMapper;
     }
 
     public List<AccountStatusHistoryView> getAuditHistory(UUID userEntraObjectId) {
@@ -51,6 +59,10 @@ public class UserAccountQueryService {
     }
 
     public Page<EntraUserDto> searchUsers(UserSearchCriteria criteria, Pageable pageable) {
-        return mapper.toPage(userRepository.searchUsers(criteria, pageable));
+        UserSearchVisibilityFilter visibility = visibilityResolver.resolve(criteria);
+        if (visibility instanceof UserSearchVisibilityFilter.DenyAll) {
+            return Page.empty(pageable);
+        }
+        return mapper.toPage(userRepository.findAll(specificationMapper.specification(criteria, visibility), pageable));
     }
 }

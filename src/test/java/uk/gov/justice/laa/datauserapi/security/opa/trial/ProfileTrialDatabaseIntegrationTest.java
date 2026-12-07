@@ -78,7 +78,7 @@ class ProfileTrialDatabaseIntegrationTest {
     static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16-alpine")
             .withInitScript("silas-status-refresh-schema.sql");
     @Container
-    static final GenericContainer<?> OPA = new GenericContainer<>("openpolicyagent/opa:0.68.0")
+    static final GenericContainer<?> OPA = new GenericContainer<>("openpolicyagent/opa:1.23.0")
             .withFileSystemBind(Path.of("opa/policies").toAbsolutePath().toString(), "/policies", BindMode.READ_ONLY)
             .withExposedPorts(8181).withCommand("run", "--server", "--addr=0.0.0.0:8181", "/policies");
     private static final UUID ACTOR = new UUID(0, 1);

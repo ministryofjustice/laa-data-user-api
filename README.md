@@ -323,6 +323,17 @@ rejected work returns a failure result, while unexpected submission failures pro
 Failures after asynchronous work starts are logged by the configured uncaught-exception handler;
 previously committed batches remain updated.
 
+### OPA version
+
+The OPA sidecar image, bundle-build tooling, CI policy linting, and Testcontainers-backed integration tests
+are all pinned to `openpolicyagent/opa:1.23.0` (`deployment/helm/laa-data-user-api/values.yaml`,
+`.github/workflows/linter-check.yml`, `.github/workflows/reusable-helm-deploy.yml`,
+`.github/scripts/test_opa_deploy.py`, `ProfileTrialDatabaseIntegrationTest`). This is required for OPA's
+Compile API data-filtering extensions (`POST /v1/compile/filters/include`, used for row-level UCAST/SQL
+filtering), which were only ported into open-source OPA from v1.9.0 onward and do not exist in the
+previously pinned 0.68.0 release. The existing Rego policies under `opa/policies` already use the
+`future.keywords` style supported unchanged by OPA 1.x, so no policy syntax changes were required.
+
 ### OPA lifecycle trial
 
 Deactivate and reactivate commands additionally send the actor's role and permission context and the target's
@@ -387,6 +398,29 @@ trials, the existing Java RBAC permission check remains in place as an additiona
 an additive enforcing gate governed by the same `APP_AUTHORIZATION_OPA_ENABLED`/
 `APP_AUTHORIZATION_LEGACY_POLICIES_ENABLED` flags. An unavailable or malformed OPA response fails closed
 with HTTP 503.
+
+### OPA UCAST row filtering for user search
+
+`GET /api/v1/queries/users` (`SearchUsersQuery`) uses OPA's Compile API to decide, row-by-row, which
+`EntraUser` records the actor may see, replacing the previous hand-written JPQL firm/user-type visibility
+branches. `UserSearchVisibilityResolver` sends the actor's internal/external type, firm, and
+`canViewInternalUsers`/`canViewExternalUsers` permission facts to
+`POST /v1/compile/filters/user_search_include` (`opa/policies/filters/user_search.rego`) with
+`Accept: application/vnd.opa.ucast.all+json`. OPA replies with one of three outcomes, modelled by
+`UserSearchVisibilityFilter`: `AllowAll` (no filter needed), `DenyAll` (the query is never executed; the
+handler returns an empty page), or `Conditional` (a UCAST query fragment that must be applied as a filter).
+`UcastPredicateTranslator` is a generic, field-scoped translator from UCAST (`and`/`or`/`not` compounds and
+`eq`/`ne`/`in`/`nin`/`lt`/`lte`/`gt`/`gte`/`contains`/`startswith`/`endswith` field operators) into JPA
+Criteria `Predicate`s; it fails closed if OPA returns a field name or operator the caller has not explicitly
+bound. `UserSearchSpecificationMapper` binds the four fields this policy can emit (`row.user_type`,
+`row.firm_id`, `row.multi_firm_user`, `row.has_profile`) to the corresponding JPA paths, coercing UCAST's
+string/boolean scalars into the target Java types (enum, `UUID`), and combines the resulting visibility
+predicate with the existing free-text, firm, user-type, status, and app-role search filters in a single
+`Specification<EntraUser>`, preserving `SELECT DISTINCT`/`COUNT(DISTINCT)` semantics via `query.distinct(true)`.
+`EntraUserQueryRepository` now exposes `findAll(Specification<EntraUser>, Pageable)` rather than the removed
+JPQL `searchUsers` queries. `CanSearchUsersPolicy`'s own RBAC check (whether the actor may call this endpoint
+at all) is unchanged by this work; only the row-level visibility filtering it previously expressed in JPQL has
+moved to OPA.
 
 ### Current caller permissions
 
