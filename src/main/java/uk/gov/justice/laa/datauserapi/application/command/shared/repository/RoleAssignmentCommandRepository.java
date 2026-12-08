@@ -7,7 +7,7 @@ import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.stereotype.Repository;
 
-import uk.gov.justice.laa.datauserapi.application.command.approle.RoleAssignmentEdge;
+import uk.gov.justice.laa.datauserapi.application.command.approle.RoleAssignmentPermission;
 import uk.gov.justice.laa.datauserapi.entity.RoleAssignment;
 import uk.gov.justice.laa.datauserapi.entity.RoleAssignmentId;
 
@@ -20,9 +20,9 @@ public interface RoleAssignmentCommandRepository extends JpaRepository<RoleAssig
     void deleteByAssignableRole_Id(UUID assignableRoleId);
 
     @Query("""
-            SELECT new uk.gov.justice.laa.datauserapi.application.command.approle.RoleAssignmentEdge(
+            SELECT new uk.gov.justice.laa.datauserapi.application.command.approle.RoleAssignmentPermission(
                 ra.assigningRole.id, ra.assignableRole.id)
             FROM RoleAssignment ra
             """)
-    List<RoleAssignmentEdge> findAllEdges();
+    List<RoleAssignmentPermission> findAllEdges();
 }

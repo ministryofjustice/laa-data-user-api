@@ -12,5 +12,5 @@ import java.util.UUID;
  */
 public record UpdateRoleAssignmentRestrictionsRequest(
         @NotNull UUID assignableRoleId,
-        @Size(max = 100) Set<UUID> assigningRoleIds
+        @Size(max = 100) Set<@NotNull UUID> assigningRoleIds
 ) {}

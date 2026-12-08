@@ -19,7 +19,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import uk.gov.justice.laa.datauserapi.application.command.approle.RoleAssignmentEdge;
+import uk.gov.justice.laa.datauserapi.application.command.approle.RoleAssignmentPermission;
 import uk.gov.justice.laa.datauserapi.application.command.approle.UpdateRoleAssignmentRestrictionsCommand;
 import uk.gov.justice.laa.datauserapi.application.command.shared.repository.AppRoleCommandRepository;
 import uk.gov.justice.laa.datauserapi.application.command.shared.repository.RoleAssignmentCommandRepository;
@@ -53,9 +53,6 @@ public class RoleAssignmentRestrictionCommandService {
     @Transactional
     public CommandResult updateRestrictions(UpdateRoleAssignmentRestrictionsCommand command, AuthenticatedEntraUser actor) {
         UUID targetId = command.assignableRoleId();
-        AppRole targetRole = appRoleCommandRepository.findEligibleById(targetId)
-                .orElseThrow(() -> new AppRoleNotFoundException(targetId));
-
         Set<UUID> desiredAssignerIds = command.assigningRoleIds() == null
                 ? Set.of()
                 : new LinkedHashSet<>(command.assigningRoleIds());
@@ -65,7 +62,19 @@ public class RoleAssignmentRestrictionCommandService {
                     "A role cannot be permitted to assign itself: " + targetId);
         }
 
-        List<AppRole> assigningRoles = loadEligibleAssigningRoles(desiredAssignerIds);
+        // Lock every role this request touches, in one ordered query, before reading any restriction state.
+        Set<UUID> touchedIds = new LinkedHashSet<>(desiredAssignerIds);
+        touchedIds.add(targetId);
+        Map<UUID, AppRole> eligibleRolesById = appRoleCommandRepository.findAllByIdForUpdate(touchedIds).stream()
+                .filter(role -> role.getApp().isEnabled())
+                .collect(Collectors.toMap(AppRole::getId, role -> role));
+
+        AppRole targetRole = eligibleRolesById.get(targetId);
+        if (targetRole == null) {
+            throw new AppRoleNotFoundException(targetId);
+        }
+        List<AppRole> assigningRoles = loadEligibleAssigningRoles(desiredAssignerIds, eligibleRolesById);
+
         rejectConflictingUserTypeRestrictions(targetRole, assigningRoles);
         rejectCyclicRestrictions(targetId, desiredAssignerIds);
 
@@ -74,25 +83,23 @@ public class RoleAssignmentRestrictionCommandService {
                 .collect(Collectors.toCollection(LinkedHashSet::new));
 
         if (currentAssignerIds.equals(desiredAssignerIds)) {
-            return CommandResult.success("No change to role assignment restrictions for role " + targetId);
+            return CommandResult.success("No change to role assignment restrictions");
         }
 
         applyRestrictions(targetRole, assigningRoles);
         logChange(targetId, currentAssignerIds, desiredAssignerIds, actor);
 
-        return CommandResult.success("Updated role assignment restrictions for role " + targetId);
+        return CommandResult.success("Updated role assignment restrictions");
     }
 
-    private List<AppRole> loadEligibleAssigningRoles(Set<UUID> desiredAssignerIds) {
-        if (desiredAssignerIds.isEmpty()) {
-            return List.of();
-        }
-
-        List<AppRole> assigningRoles = appRoleCommandRepository.findAllEligibleById(desiredAssignerIds);
-        if (assigningRoles.size() != desiredAssignerIds.size()) {
-            Set<UUID> found = assigningRoles.stream().map(AppRole::getId).collect(Collectors.toSet());
-            UUID missing = desiredAssignerIds.stream().filter(id -> !found.contains(id)).findFirst().orElseThrow();
-            throw new AppRoleNotFoundException(missing);
+    private List<AppRole> loadEligibleAssigningRoles(Set<UUID> desiredAssignerIds, Map<UUID, AppRole> eligibleRolesById) {
+        List<AppRole> assigningRoles = new ArrayList<>(desiredAssignerIds.size());
+        for (UUID assignerId : desiredAssignerIds) {
+            AppRole assigningRole = eligibleRolesById.get(assignerId);
+            if (assigningRole == null) {
+                throw new AppRoleNotFoundException(assignerId);
+            }
+            assigningRoles.add(assigningRole);
         }
         return assigningRoles;
     }
@@ -126,7 +133,7 @@ public class RoleAssignmentRestrictionCommandService {
         }
 
         Map<UUID, List<UUID>> assignsGraph = new HashMap<>();
-        for (RoleAssignmentEdge edge : roleAssignmentCommandRepository.findAllEdges()) {
+        for (RoleAssignmentPermission edge : roleAssignmentCommandRepository.findAllEdges()) {
             assignsGraph.computeIfAbsent(edge.assigningRoleId(), k -> new ArrayList<>()).add(edge.assignableRoleId());
         }
 

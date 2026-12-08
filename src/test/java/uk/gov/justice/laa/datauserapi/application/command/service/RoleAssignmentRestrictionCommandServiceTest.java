@@ -8,10 +8,11 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import java.util.Arrays;
 import java.util.List;
-import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -20,7 +21,7 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
-import uk.gov.justice.laa.datauserapi.application.command.approle.RoleAssignmentEdge;
+import uk.gov.justice.laa.datauserapi.application.command.approle.RoleAssignmentPermission;
 import uk.gov.justice.laa.datauserapi.application.command.approle.UpdateRoleAssignmentRestrictionsCommand;
 import uk.gov.justice.laa.datauserapi.application.command.shared.repository.AppRoleCommandRepository;
 import uk.gov.justice.laa.datauserapi.application.command.shared.repository.RoleAssignmentCommandRepository;
@@ -56,8 +57,7 @@ class RoleAssignmentRestrictionCommandServiceTest {
     void replacesRestrictionsWithTheDesiredSet() {
         AppRole target = role(UUID.randomUUID(), null);
         AppRole assigner = role(UUID.randomUUID(), null);
-        when(appRoleCommandRepository.findEligibleById(target.getId())).thenReturn(Optional.of(target));
-        when(appRoleCommandRepository.findAllEligibleById(Set.of(assigner.getId()))).thenReturn(List.of(assigner));
+        stubLockedRoles(target, assigner);
         when(roleAssignmentCommandRepository.findByAssignableRole_Id(target.getId())).thenReturn(List.of());
         when(roleAssignmentCommandRepository.findAllEdges()).thenReturn(List.of());
 
@@ -78,7 +78,7 @@ class RoleAssignmentRestrictionCommandServiceTest {
     void emptyAssigningRoleIdsClearsAllRestrictions() {
         AppRole target = role(UUID.randomUUID(), null);
         AppRole existingAssigner = role(UUID.randomUUID(), null);
-        when(appRoleCommandRepository.findEligibleById(target.getId())).thenReturn(Optional.of(target));
+        stubLockedRoles(target);
         when(roleAssignmentCommandRepository.findByAssignableRole_Id(target.getId())).thenReturn(
                 List.of(RoleAssignment.builder().assigningRole(existingAssigner).assignableRole(target).build()));
 
@@ -94,8 +94,7 @@ class RoleAssignmentRestrictionCommandServiceTest {
         UUID assignerId = UUID.randomUUID();
         AppRole target = role(UUID.randomUUID(), null);
         AppRole assigner = role(assignerId, null);
-        when(appRoleCommandRepository.findEligibleById(target.getId())).thenReturn(Optional.of(target));
-        when(appRoleCommandRepository.findAllEligibleById(Set.of(assignerId))).thenReturn(List.of(assigner));
+        stubLockedRoles(target, assigner);
         when(roleAssignmentCommandRepository.findByAssignableRole_Id(target.getId())).thenReturn(
                 List.of(RoleAssignment.builder().assigningRole(assigner).assignableRole(target).build()));
         when(roleAssignmentCommandRepository.findAllEdges()).thenReturn(List.of());
@@ -110,7 +109,7 @@ class RoleAssignmentRestrictionCommandServiceTest {
     @Test
     void throwsNotFoundWhenAssignableRoleIsMissingOrIneligible() {
         UUID targetId = UUID.randomUUID();
-        when(appRoleCommandRepository.findEligibleById(targetId)).thenReturn(Optional.empty());
+        when(appRoleCommandRepository.findAllByIdForUpdate(Set.of(targetId))).thenReturn(List.of());
 
         assertThatThrownBy(() -> service.updateRestrictions(command(targetId, Set.of()), actor))
                 .isInstanceOf(AppRoleNotFoundException.class);
@@ -122,8 +121,8 @@ class RoleAssignmentRestrictionCommandServiceTest {
     void throwsNotFoundWhenAnAssigningRoleIsMissingOrIneligible() {
         AppRole target = role(UUID.randomUUID(), null);
         UUID missingAssignerId = UUID.randomUUID();
-        when(appRoleCommandRepository.findEligibleById(target.getId())).thenReturn(Optional.of(target));
-        when(appRoleCommandRepository.findAllEligibleById(Set.of(missingAssignerId))).thenReturn(List.of());
+        when(appRoleCommandRepository.findAllByIdForUpdate(Set.of(target.getId(), missingAssignerId)))
+                .thenReturn(List.of(target));
 
         assertThatThrownBy(() -> service.updateRestrictions(command(target.getId(), Set.of(missingAssignerId)), actor))
                 .isInstanceOf(AppRoleNotFoundException.class);
@@ -135,7 +134,6 @@ class RoleAssignmentRestrictionCommandServiceTest {
     @Test
     void rejectsSelfAssignmentWithoutTouchingPersistence() {
         AppRole target = role(UUID.randomUUID(), null);
-        when(appRoleCommandRepository.findEligibleById(target.getId())).thenReturn(Optional.of(target));
 
         assertThatThrownBy(() -> service.updateRestrictions(command(target.getId(), Set.of(target.getId())), actor))
                 .isInstanceOf(InvalidRequestException.class)
@@ -151,11 +149,10 @@ class RoleAssignmentRestrictionCommandServiceTest {
         AppRole roleB = role(UUID.randomUUID(), null);
         AppRole roleC = role(UUID.randomUUID(), null);
         // Existing graph: A assigns B, B assigns C. Adding "C assigns A" would close the loop A -> B -> C -> A.
-        when(appRoleCommandRepository.findEligibleById(roleA.getId())).thenReturn(Optional.of(roleA));
-        when(appRoleCommandRepository.findAllEligibleById(Set.of(roleC.getId()))).thenReturn(List.of(roleC));
+        stubLockedRoles(roleA, roleC);
         when(roleAssignmentCommandRepository.findAllEdges()).thenReturn(List.of(
-                new RoleAssignmentEdge(roleA.getId(), roleB.getId()),
-                new RoleAssignmentEdge(roleB.getId(), roleC.getId())));
+                new RoleAssignmentPermission(roleA.getId(), roleB.getId()),
+                new RoleAssignmentPermission(roleB.getId(), roleC.getId())));
 
         assertThatThrownBy(() -> service.updateRestrictions(command(roleA.getId(), Set.of(roleC.getId())), actor))
                 .isInstanceOf(InvalidRequestException.class)
@@ -169,8 +166,7 @@ class RoleAssignmentRestrictionCommandServiceTest {
     void rejectsAssigningRoleWithDisjointUserTypeRestriction() {
         AppRole target = role(UUID.randomUUID(), new UserType[] {UserType.INTERNAL});
         AppRole assigner = role(UUID.randomUUID(), new UserType[] {UserType.EXTERNAL});
-        when(appRoleCommandRepository.findEligibleById(target.getId())).thenReturn(Optional.of(target));
-        when(appRoleCommandRepository.findAllEligibleById(Set.of(assigner.getId()))).thenReturn(List.of(assigner));
+        stubLockedRoles(target, assigner);
 
         assertThatThrownBy(() -> service.updateRestrictions(command(target.getId(), Set.of(assigner.getId())), actor))
                 .isInstanceOf(InvalidRequestException.class)
@@ -184,14 +180,19 @@ class RoleAssignmentRestrictionCommandServiceTest {
     void allowsAssigningRoleWithOverlappingUserTypeRestriction() {
         AppRole target = role(UUID.randomUUID(), new UserType[] {UserType.INTERNAL});
         AppRole assigner = role(UUID.randomUUID(), new UserType[] {UserType.INTERNAL, UserType.EXTERNAL});
-        when(appRoleCommandRepository.findEligibleById(target.getId())).thenReturn(Optional.of(target));
-        when(appRoleCommandRepository.findAllEligibleById(Set.of(assigner.getId()))).thenReturn(List.of(assigner));
+        stubLockedRoles(target, assigner);
         when(roleAssignmentCommandRepository.findByAssignableRole_Id(target.getId())).thenReturn(List.of());
         when(roleAssignmentCommandRepository.findAllEdges()).thenReturn(List.of());
 
         CommandResult result = service.updateRestrictions(command(target.getId(), Set.of(assigner.getId())), actor);
 
         assertThat(result.success()).isTrue();
+    }
+
+    /** Stubs the single locking query with the given roles, keyed by whatever ID set the service requests. */
+    private void stubLockedRoles(AppRole... roles) {
+        Set<UUID> ids = Arrays.stream(roles).map(AppRole::getId).collect(Collectors.toSet());
+        when(appRoleCommandRepository.findAllByIdForUpdate(ids)).thenReturn(List.of(roles));
     }
 
     private static UpdateRoleAssignmentRestrictionsCommand command(UUID targetId, Set<UUID> assigningRoleIds) {
@@ -204,7 +205,7 @@ class RoleAssignmentRestrictionCommandServiceTest {
     private static AppRole role(UUID id, UserType[] userTypeRestriction) {
         return AppRole.builder()
                 .id(id)
-                .app(App.builder().id(UUID.randomUUID()).build())
+                .app(App.builder().id(UUID.randomUUID()).enabled(true).build())
                 .name("role-" + id)
                 .description("description")
                 .userTypeRestriction(userTypeRestriction)
