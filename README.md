@@ -111,7 +111,14 @@ from the assignable role's is also rejected (`CONFLICTING_USER_TYPE_RESTRICTION`
 any write, so the update is all-or-nothing and never touches existing profile role assignments. The replacement
 runs in a single transaction; a request that results in the same restriction set as before is a no-op and is not
 logged as a change. Actual restriction changes are logged with the assignable role, the resulting assigning role
-set and the acting user for audit/compliance review.
+set and the acting user for audit/compliance review. `RoleAssignmentRestrictionCommandService` first acquires a
+global `pg_advisory_xact_lock` keyed on a fixed constant (`RoleAssignmentCommandRepository.lockRestrictionsUpdate`,
+the same native-query advisory-lock pattern as `UserCreationRepository`'s email lock), so every restriction update
+is fully serialized against every other one; this prevents a cycle being assembled from several concurrent
+requests whose individually touched roles don't overlap, which row-level locking on only the touched roles cannot
+catch. It then locks every touched `AppRole` row (target plus every requested assigning role, in one ordered
+query) before any validation read, so concurrent updates to the same target can't commit the union of both
+requested sets.
 
 The User Access Audit CSV export (`GET /api/v1/queries/audit/users/export`) is read-only and requires the
 stricter `user_data.admin` scope (an ArchUnit exception to the usual `user_data.read` requirement for query
