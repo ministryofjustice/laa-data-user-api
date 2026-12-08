@@ -22,7 +22,9 @@ public enum PolicyDenialReason {
     ACTOR_NOT_EXTERNAL_USER("actor must have an active external profile"),
     ACTOR_NOT_AUTHORISED_TO_CREATE_PROFILE("actor does not have the permission for this profile creation path"),
     TARGET_PROFILE_NOT_FOUND("target profile does not exist"),
-    TARGET_PROFILE_NOT_VISIBLE("actor cannot view the target profile");
+    TARGET_PROFILE_NOT_VISIBLE("actor cannot view the target profile"),
+    ACTOR_NO_EXPORT_PERMISSION("actor has no permission to export audit data"),
+    EXPORT_SCOPE_NOT_CONSTRAINED("export request is not constrained to a single firm or to INTERNAL users only");
 
     private final String description;
 

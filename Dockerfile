@@ -1,24 +1,24 @@
-FROM amazoncorretto:25-alpine@sha256:1124f698f69d2185828dbd1a1ebeb9aee21884ac64bed7af3deeafd20b21a9dc
+FROM ghcr.io/ministryofjustice/laa-base-container-images/java:25-corretto-alpine
 
-# Apply security updates
+# The base image runs as appuser by default; switch to root for image setup.
+USER root
+
+# Apply security updates and create a service-specific user for the existing deployment UID.
 RUN apk update && \
     apk add --no-cache --upgrade openssl busybox zlib && \
-    rm -rf /var/cache/apk/*
+    rm -rf /var/cache/apk/* && \
+    addgroup --gid 10000 datauserapi && \
+    adduser --uid 10000 --ingroup datauserapi --disabled-password --gecos "" datauserapi
 
-# Create a group and user to run the application
-RUN addgroup --gid 10000 appgroup && \
-    adduser --uid 10000 --ingroup appgroup --disabled-password --gecos "" appuser
-
-# Define a volume to safely store temporary files across restarts
+# Define a volume to safely store temporary files outside the container layer.
 VOLUME /tmp
 WORKDIR /app
 
-# Copy the built jar from the build output
 COPY build/libs/*.jar /app/application.jar
 
 # Set the user to run the application
-RUN chown -R appuser:appgroup /app
-USER 10000
+RUN chown -R datauserapi:datauserapi /app
+USER 10000:10000
 
 # Expose the application port
 EXPOSE 8080

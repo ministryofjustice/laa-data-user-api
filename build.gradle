@@ -49,7 +49,7 @@ dependencyManagement {
         }
 
         // SNYK-JAVA-IONETTY-21755444
-        dependency 'io.netty:netty-tcnative-boringssl-static:2.0.85.Final'
+        dependency 'io.netty:netty-tcnative-boringssl-static:2.0.86.Final'
 
         // Snyk: jackson-databind (critical/high/medium), jackson-core (high/medium)
         dependencySet(group: 'com.fasterxml.jackson.core', version: '2.23.0') {
@@ -61,7 +61,7 @@ dependencyManagement {
             entry 'jackson-core'
         }
         // Snyk: logback-classic directory traversal advisories
-        dependencySet(group: 'ch.qos.logback', version: '1.6.7') {
+        dependencySet(group: 'ch.qos.logback', version: '1.6.8') {
             entry 'logback-classic'
             entry 'logback-core'
         }
@@ -70,7 +70,7 @@ dependencyManagement {
         // Snyk: proton-j (6 high)
         dependency 'org.apache.qpid:proton-j:0.35.0'
         // Snyk: hibernate-validator EL injection (medium)
-        dependency 'org.hibernate.validator:hibernate-validator:9.1.6.Final'
+        dependency 'org.hibernate.validator:hibernate-validator:9.2.0.Final'
         // Snyk: asm (5 medium)
         dependency 'org.ow2.asm:asm:9.11.1'
         dependencySet(group: 'net.minidev', version: '2.6.1') {
@@ -98,6 +98,7 @@ dependencies {
     implementation 'org.springframework.retry:spring-retry:2.0.13'
     implementation "org.springdoc:springdoc-openapi-starter-webmvc-ui:${springDocVersion}"
     implementation 'com.fasterxml.jackson.core:jackson-annotations:2.22'
+    implementation 'com.fasterxml.jackson.dataformat:jackson-dataformat-csv:2.23.0'
     implementation 'io.sentry:sentry-spring-boot-4:8.43.2'
     implementation('com.azure.spring:spring-cloud-azure-starter-active-directory:7.4.0') {
         exclude group: 'org.springframework.boot', module: 'spring-boot-jackson2'
