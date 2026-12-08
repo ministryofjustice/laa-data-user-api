@@ -18,8 +18,8 @@ import uk.gov.justice.laa.datauserapi.dto.AuthenticatedEntraUser;
 import uk.gov.justice.laa.datauserapi.dto.AuthenticatedUserProfile;
 import uk.gov.justice.laa.datauserapi.entity.EntraUser;
 import uk.gov.justice.laa.datauserapi.entity.UserProfile;
+import uk.gov.justice.laa.datauserapi.exception.ActiveProfileConflictException;
 import uk.gov.justice.laa.datauserapi.exception.UserNotFoundException;
-import uk.gov.justice.laa.datauserapi.exception.UserProfileNotFoundException;
 import uk.gov.justice.laa.datauserapi.security.opa.OpaAuthorizationClient;
 import uk.gov.justice.laa.datauserapi.security.opa.trial.ProfileTrialConfiguration;
 
@@ -55,7 +55,9 @@ class SetActiveProfileServiceTest {
     @BeforeEach
     void setUp() {
         lenient().when(opaAuthorizationClient.setActiveProfileAllowed(any())).thenReturn(true);
-        service = new SetActiveProfileService(users, profiles, entityManager, new SetActiveProfilePolicy(),
+        SetActiveProfileFactsLoader factsLoader = new SetActiveProfileFactsLoader(users, profiles);
+        SetActiveProfileWriteService writeService = new SetActiveProfileWriteService(users, profiles, entityManager);
+        service = new SetActiveProfileService(factsLoader, writeService, new SetActiveProfilePolicy(),
                 new OpaSetActiveProfilePolicy(opaAuthorizationClient), new ProfileTrialConfiguration.Engines(true, true));
     }
 
@@ -89,7 +91,7 @@ class SetActiveProfileServiceTest {
 
     @Test
     void missingUserThrowsGenericUserNotFound() {
-        when(users.findByEntraOidForUpdate(USER_OID.toString())).thenReturn(Optional.empty());
+        when(users.findByEntraOid(USER_OID.toString())).thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> service.setActiveProfile(command(), actor(USER_ID)))
                 .isInstanceOf(UserNotFoundException.class);
@@ -97,14 +99,16 @@ class SetActiveProfileServiceTest {
     }
 
     @Test
-    void missingProfileDoesNotChangeOtherProfiles() {
+    void missingProfileIsDeniedBeforeAnyLockIsTaken() {
         EntraUser user = user();
         UserProfile current = profile(user, FIRST_ID, true, UserType.EXTERNAL);
-        stubUser(user, List.of(current));
+        when(users.findByEntraOid(USER_OID.toString())).thenReturn(Optional.of(user));
+        when(profiles.findAllByEntraUser(user)).thenReturn(List.of(current));
 
         assertThatThrownBy(() -> service.setActiveProfile(command(), actor(USER_ID)))
-                .isInstanceOf(UserProfileNotFoundException.class);
+                .isInstanceOf(AccessDeniedException.class);
         assertThat(current.isActiveProfile()).isTrue();
+        verify(users, never()).findByEntraOidForUpdate(any());
         verify(profiles, never()).saveAll(anyCollection());
     }
 
@@ -136,9 +140,33 @@ class SetActiveProfileServiceTest {
         verify(profiles, never()).saveAll(anyCollection());
     }
 
-    private void stubUser(EntraUser user, List<UserProfile> userProfiles) {
+    @Test
+    void factsChangedBetweenReadAndLockThrowsConflict() {
+        EntraUser user = user();
+        UserProfile current = profile(user, FIRST_ID, true, UserType.EXTERNAL);
+        UserProfile selected = profile(user, SELECTED_ID, false, UserType.EXTERNAL);
+        // The unlocked read sees both profiles as EXTERNAL, so the recheck grants...
+        when(users.findByEntraOid(USER_OID.toString())).thenReturn(Optional.of(user));
+        when(profiles.findAllByEntraUser(user)).thenReturn(List.of(current, selected));
+        // ...but by the time the row lock is taken, the target profile's type has changed, so the
+        // facts the decision was based on no longer hold.
+        UserProfile driftedSelected = profile(user, SELECTED_ID, false, UserType.INTERNAL);
         when(users.findByEntraOidForUpdate(USER_OID.toString())).thenReturn(Optional.of(user));
-        when(profiles.findRefreshProfilesForUpdate(List.of(USER_ID))).thenReturn(userProfiles);
+        when(profiles.findRefreshProfilesForUpdate(List.of(USER_ID))).thenReturn(List.of(current, driftedSelected));
+
+        assertThatThrownBy(() -> service.setActiveProfile(command(), actor(USER_ID)))
+                .isInstanceOf(ActiveProfileConflictException.class);
+        assertThat(current.isActiveProfile()).isTrue();
+        assertThat(driftedSelected.isActiveProfile()).isFalse();
+        verify(profiles, never()).saveAll(anyCollection());
+    }
+
+    private void stubUser(EntraUser user, List<UserProfile> userProfiles) {
+        when(users.findByEntraOid(USER_OID.toString())).thenReturn(Optional.of(user));
+        when(profiles.findAllByEntraUser(user)).thenReturn(userProfiles);
+        // Only reached once the recheck grants; tests that deny before the write phase don't use these.
+        lenient().when(users.findByEntraOidForUpdate(USER_OID.toString())).thenReturn(Optional.of(user));
+        lenient().when(profiles.findRefreshProfilesForUpdate(List.of(USER_ID))).thenReturn(userProfiles);
     }
 
     private static EntraUser user() {

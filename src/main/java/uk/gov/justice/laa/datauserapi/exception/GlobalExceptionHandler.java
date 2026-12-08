@@ -194,6 +194,17 @@ public class GlobalExceptionHandler {
                 "The resource changed. Refresh and retry the operation.", URI.create(request.getRequestURI()), null));
     }
 
+    @ExceptionHandler(ActiveProfileConflictException.class)
+    public ResponseEntity<ProblemDetail> handleActiveProfileConflict(
+            ActiveProfileConflictException ex, HttpServletRequest request) {
+        log.warn("Active profile switch requires a fresh authorization decision",
+                ExceptionLogFields.exceptionGroup(ex), ExceptionLogFields.exceptionReason(ex),
+                kv("requestUri", request.getRequestURI()), ex);
+        return problemResponse(HttpStatus.CONFLICT, new ProblemDetail(
+                URI.create("https://silas.laa.gov.uk/errors/conflict"), "Conflict", 409,
+                "The resource changed. Refresh and retry the operation.", URI.create(request.getRequestURI()), null));
+    }
+
     @ExceptionHandler(UserAlreadyMultiFirmException.class)
     public ResponseEntity<ProblemDetail> handleUserAlreadyMultiFirm(
             UserAlreadyMultiFirmException ex,

@@ -19,7 +19,6 @@ import org.springframework.security.config.annotation.method.configuration.Enabl
 import org.springframework.test.context.junit.jupiter.SpringJUnitConfig;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.EnableTransactionManagement;
-import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
@@ -27,10 +26,11 @@ import uk.gov.justice.laa.datauserapi.application.command.handler.SetActiveProfi
 import uk.gov.justice.laa.datauserapi.application.command.policy.OpaSetActiveProfilePolicy;
 import uk.gov.justice.laa.datauserapi.application.command.policy.SetActiveProfilePolicy;
 import uk.gov.justice.laa.datauserapi.application.command.service.OpaSetActiveProfilePolicyInputResolver;
+import uk.gov.justice.laa.datauserapi.application.command.service.SetActiveProfileFactsLoader;
 import uk.gov.justice.laa.datauserapi.application.command.service.SetActiveProfilePolicyInputResolver;
 import uk.gov.justice.laa.datauserapi.application.command.service.SetActiveProfileService;
+import uk.gov.justice.laa.datauserapi.application.command.service.SetActiveProfileWriteService;
 import uk.gov.justice.laa.datauserapi.application.command.shared.repository.EntraUserCommandRepository;
-import uk.gov.justice.laa.datauserapi.application.command.shared.repository.UserProfileCommandRepository;
 import uk.gov.justice.laa.datauserapi.application.command.userprofile.SetActiveProfileCommand;
 import uk.gov.justice.laa.datauserapi.contracts.domain.UserType;
 import uk.gov.justice.laa.datauserapi.contracts.response.CommandResult;
@@ -56,6 +56,14 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+/**
+ * Proves correctness under real concurrent writers: two switches for the same user, racing for
+ * different target profiles, must not both win. Earlier the pessimistic lock was held for the
+ * whole duration of {@code handle()} (including the recheck and any OPA call), so this test used
+ * to assert that a second caller blocked on that lock for the entire window. After moving the
+ * recheck outside any transaction, the lock is only held briefly around the final compare-and-write,
+ * so this test instead asserts the end state: both calls succeed and exactly one profile is active.
+ */
 @SpringJUnitConfig(SetActiveProfileConcurrencyIntegrationTest.Config.class)
 @Testcontainers
 class SetActiveProfileConcurrencyIntegrationTest {
@@ -71,8 +79,6 @@ class SetActiveProfileConcurrencyIntegrationTest {
     private static final UUID PROFILE_B = new UUID(0, 4);
 
     @Autowired private JdbcTemplate jdbc;
-    @Autowired private PlatformTransactionManager transactionManager;
-    @Autowired private UserProfileCommandRepository profiles;
     @Autowired private SetActiveProfileHandler handler;
 
     @BeforeEach
@@ -93,57 +99,28 @@ class SetActiveProfileConcurrencyIntegrationTest {
     }
 
     @Test
-    void overlappingSwitchRefreshesBothPreloadedProfilesAfterWaitingForUserLock() throws Exception {
-        CountDownLatch preloaded = new CountDownLatch(1);
-        CountDownLatch firstHandled = new CountDownLatch(1);
-        CountDownLatch releaseFirst = new CountDownLatch(1);
+    void concurrentSwitchesForTheSameUserLeaveExactlyOneProfileActive() throws Exception {
+        CountDownLatch bothReady = new CountDownLatch(2);
         ExecutorService executor = Executors.newFixedThreadPool(2);
         try {
-            Future<CommandResult> first = executor.submit(() -> new TransactionTemplate(transactionManager).execute(status -> {
-                await(preloaded);
-                CommandResult result = handler.handle(new SetActiveProfileCommand(USER_OID, PROFILE_B), actor());
-                firstHandled.countDown();
-                await(releaseFirst);
-                return result;
-            }));
-            Future<CommandResult> second = executor.submit(() -> new TransactionTemplate(transactionManager).execute(status -> {
-                assertThat(profiles.findById(PROFILE_A).orElseThrow().isActiveProfile()).isTrue();
-                assertThat(profiles.findById(PROFILE_B).orElseThrow().isActiveProfile()).isFalse();
-                preloaded.countDown();
-                await(firstHandled);
+            Future<CommandResult> toB = executor.submit(() -> {
+                bothReady.countDown();
+                await(bothReady);
+                return handler.handle(new SetActiveProfileCommand(USER_OID, PROFILE_B), actor());
+            });
+            Future<CommandResult> toA = executor.submit(() -> {
+                bothReady.countDown();
+                await(bothReady);
                 return handler.handle(new SetActiveProfileCommand(USER_OID, PROFILE_A), actor());
-            }));
-            try {
-                awaitWaitingOnLock();
-            } finally {
-                releaseFirst.countDown();
-            }
-            assertThat(first.get(30, TimeUnit.SECONDS).success()).isTrue();
-            assertThat(second.get(30, TimeUnit.SECONDS).success()).isTrue();
-            assertThat(jdbc.queryForObject("SELECT active_profile FROM user_profile WHERE id = ?", Boolean.class, PROFILE_A))
-                    .isTrue();
-            assertThat(jdbc.queryForObject("SELECT active_profile FROM user_profile WHERE id = ?", Boolean.class, PROFILE_B))
-                    .isFalse();
+            });
+
+            assertThat(toB.get(30, TimeUnit.SECONDS).success()).isTrue();
+            assertThat(toA.get(30, TimeUnit.SECONDS).success()).isTrue();
             assertThat(jdbc.queryForObject("SELECT count(*) FROM user_profile WHERE active_profile = true",
                     Integer.class)).isEqualTo(1);
         } finally {
-            releaseFirst.countDown();
             executor.shutdownNow();
         }
-    }
-
-    private void awaitWaitingOnLock() throws InterruptedException {
-        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(15);
-        while (System.nanoTime() < deadline) {
-            Integer waiting = jdbc.queryForObject(
-                    "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND pid <> pg_backend_pid()",
-                    Integer.class);
-            if (waiting != null && waiting > 0) {
-                return;
-            }
-            Thread.sleep(25);
-        }
-        throw new AssertionError("Second switch did not wait for the user lock");
     }
 
     private static void await(CountDownLatch latch) {
@@ -169,6 +146,7 @@ class SetActiveProfileConcurrencyIntegrationTest {
     @EnableTransactionManagement(proxyTargetClass = true)
     @EnableJpaRepositories(basePackageClasses = EntraUserCommandRepository.class)
     @Import({RbacMethodSecurityConfig.class, SetActiveProfileHandler.class, SetActiveProfileService.class,
+        SetActiveProfileFactsLoader.class, SetActiveProfileWriteService.class,
         SetActiveProfilePolicy.class, SetActiveProfilePolicyInputResolver.class,
         OpaSetActiveProfilePolicy.class, OpaSetActiveProfilePolicyInputResolver.class})
     static class Config {

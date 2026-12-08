@@ -27,3 +27,15 @@ test_no_mask_when_no_entra_oid_is_present if {
 
     log.mask with input as event == set()
 }
+
+test_masks_camel_case_actor_entra_oid_from_profile_trial if {
+    event := {"input": {
+        "operation": "SEARCH",
+        "actor": {"entraOid": "actor-oid"},
+        "target": {"userType": "EXTERNAL"},
+    }}
+
+    log.mask with input as event == {
+        {"op": "upsert", "path": "/input/actor/entraOid", "value": "**REDACTED**"},
+    }
+}
