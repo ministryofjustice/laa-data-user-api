@@ -23,8 +23,13 @@ spec:
         laa-data-user-api/opa-bundle-ref: {{ .Values.opa.bundleRef | quote }}
       {{- end }}
     spec:
+      {{- with .Values.serviceAccountName }}
+      serviceAccountName: {{ . | quote }}
+      {{- end }}
       securityContext:
         runAsUser: 10000
+        runAsGroup: 10000
+        fsGroup: 10000
         runAsNonRoot: true
       automountServiceAccountToken: false # Prevents the default service account token from being mounted, which is a security best practice when using IRSA
       containers:
@@ -81,6 +86,13 @@ spec:
               value: {{ .Values.sentrySampleRate | quote }}
             - name: OPA_URL
               value: {{ .Values.opa.url | quote }}
+            {{- with .Values.opa.bucketSecretName }}
+            - name: OPA_S3_BUCKET_NAME
+              valueFrom:
+                secretKeyRef:
+                  name: {{ . | quote }}
+                  key: bucket_name
+            {{- end }}
             - name: APP_AUTHORIZATION_LEGACY_POLICIES_ENABLED
               value: {{ .Values.authorization.legacyPoliciesEnabled | quote }}
             - name: APP_AUTHORIZATION_OPA_ENABLED
@@ -105,6 +117,9 @@ spec:
                 secretKeyRef:
                   name: rds-postgresql-instance-app-output
                   key: rds_instance_address
+          volumeMounts:
+            - name: app-tmp
+              mountPath: /tmp
           resources:
             requests:
               memory: "{{ .Values.resources.requests.memory }}"
@@ -176,10 +191,14 @@ spec:
             - name: opa-bundle
               mountPath: /bundle
               readOnly: true
+        {{- end }}
       volumes:
+        - name: app-tmp
+          emptyDir: {}
+      {{- if .Values.authorization.opaEnabled }}
         - name: opa-tmp
           emptyDir: {}
         - name: opa-bundle
           configMap:
             name: laa-data-user-api-opa-bundle-{{ .Values.opa.bundleRef | sha256sum | trunc 12 }}
-        {{- end }}
+      {{- end }}

@@ -32,6 +32,11 @@ on:
         type: boolean
         required: false
         default: false
+      verify_image:
+        description: 'Verify the image exists before changing the Helm release'
+        type: boolean
+        required: false
+        default: false
     # Callers explicitly forward these names so environment secrets remain available.
     secrets:
       ECR_ROLE_TO_ASSUME:
@@ -71,17 +76,31 @@ jobs:
           persist-credentials: false
 
       # Assume role in Cloud Platform
-      - uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+      - uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
         with:
           role-to-assume: ${{ secrets.ECR_ROLE_TO_ASSUME }}
           aws-region: ${{ vars.ECR_REGION }}
 
       # Login to container repository
-      - uses: aws-actions/amazon-ecr-login@03f1aad4c6c7ffd436567f42f9384779290529bd # v2
+      - uses: aws-actions/amazon-ecr-login@7290e214a610b32bc0eef81748948b6d466a8783 # v2
         id: login-ecr
 
+      - name: Verify deployment image
+        if: inputs.verify_image
+        shell: bash
+        run: |
+          image="${IMAGE_REGISTRY:?}/${IMAGE_REPOSITORY:?}:${IMAGE_TAG:?}"
+          if ! docker manifest inspect "$image" > /dev/null; then
+            echo "::error::Cannot access deployment image $image; the existing release was not changed."
+            exit 1
+          fi
+        env:
+          IMAGE_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
+          IMAGE_REPOSITORY: ${{ vars.ECR_REPOSITORY }}
+          IMAGE_TAG: ${{ inputs.image_tag }}
+
       - name: Configure kubectl
-        uses: $/.github/actions/configure-kubectl
+        uses: ./.github/actions/configure-kubectl
         with:
           kube-cert: ${{ secrets.KUBE_CERT }}
           kube-token: ${{ secrets.KUBE_TOKEN }}

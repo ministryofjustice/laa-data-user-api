@@ -1,7 +1,9 @@
 replicaCount: 3
 springProfile: "local"
+serviceAccountName: ""
 opa:
   url: "http://localhost:8181"
+  bucketSecretName: ""
   image: "openpolicyagent/opa:1.23.0"
   bundleRef: ""
   bundleData: ""
