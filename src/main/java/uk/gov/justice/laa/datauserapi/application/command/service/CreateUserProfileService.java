@@ -2,14 +2,8 @@ package uk.gov.justice.laa.datauserapi.application.command.service;
 
 import static net.logstash.logback.argument.StructuredArguments.kv;
 
-import jakarta.persistence.EntityManager;
-import jakarta.persistence.LockModeType;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.support.TransactionSynchronization;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
-import uk.gov.justice.laa.datauserapi.application.command.ccms.CreatedProfileCcmsSyncEvent;
 import uk.gov.justice.laa.datauserapi.application.command.shared.repository.AppRoleCommandRepository;
 import uk.gov.justice.laa.datauserapi.application.command.shared.repository.EntraUserCommandRepository;
 import uk.gov.justice.laa.datauserapi.application.command.shared.repository.FirmCommandRepository;
@@ -17,13 +11,13 @@ import uk.gov.justice.laa.datauserapi.application.command.shared.repository.Offi
 import uk.gov.justice.laa.datauserapi.application.command.shared.repository.UserProfileCommandRepository;
 import uk.gov.justice.laa.datauserapi.application.command.userprofile.CreateUserProfileCommand;
 import uk.gov.justice.laa.datauserapi.contracts.domain.FirmType;
-import uk.gov.justice.laa.datauserapi.contracts.domain.UserProfileSilasStatus;
-import uk.gov.justice.laa.datauserapi.contracts.domain.UserProfileStatus;
 import uk.gov.justice.laa.datauserapi.contracts.domain.UserType;
 import uk.gov.justice.laa.datauserapi.contracts.response.CreateUserProfileResult;
 import uk.gov.justice.laa.datauserapi.client.ts.TechServicesClient;
+import uk.gov.justice.laa.datauserapi.dto.AuthenticatedAppRole;
 import uk.gov.justice.laa.datauserapi.dto.AuthenticatedEntraUser;
 import uk.gov.justice.laa.datauserapi.dto.AuthenticatedUserProfile;
+import uk.gov.justice.laa.datauserapi.entity.App;
 import uk.gov.justice.laa.datauserapi.entity.AppRole;
 import uk.gov.justice.laa.datauserapi.entity.EntraUser;
 import uk.gov.justice.laa.datauserapi.entity.Firm;
@@ -34,11 +28,11 @@ import uk.gov.justice.laa.datauserapi.exception.UserNotFoundException;
 import uk.gov.justice.laa.datauserapi.exception.UserProfileAssignmentException;
 import uk.gov.justice.laa.datauserapi.exception.UserProfileCreationConflictException;
 
-import java.time.LocalDateTime;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
@@ -54,8 +48,7 @@ public class CreateUserProfileService {
     private final AppRoleCommandRepository appRoleRepository;
     private final OfficeCommandRepository officeRepository;
     private final TechServicesClient techServicesClient;
-    private final EntityManager entityManager;
-    private final ApplicationEventPublisher eventPublisher;
+    private final CreateUserProfilePersistenceService persistenceService;
 
     public CreateUserProfileService(
             EntraUserCommandRepository userRepository,
@@ -64,29 +57,31 @@ public class CreateUserProfileService {
             AppRoleCommandRepository appRoleRepository,
             OfficeCommandRepository officeRepository,
             TechServicesClient techServicesClient,
-            EntityManager entityManager,
-            ApplicationEventPublisher eventPublisher) {
+            CreateUserProfilePersistenceService persistenceService) {
         this.userRepository = userRepository;
         this.profileRepository = profileRepository;
         this.firmRepository = firmRepository;
         this.appRoleRepository = appRoleRepository;
         this.officeRepository = officeRepository;
         this.techServicesClient = techServicesClient;
-        this.entityManager = entityManager;
-        this.eventPublisher = eventPublisher;
+        this.persistenceService = persistenceService;
     }
 
+    /**
+     * Validates read-only, updates Tech Services, then saves locally in a short transaction. No database
+     * locks are held during the remote call. If the local save fails after Tech Services succeeded the
+     * profile is not created and the failure is logged for reconciliation, which is an accepted risk.
+     */
     public CreateUserProfileResult create(CreateUserProfileCommand command, AuthenticatedEntraUser actor) {
-        EntraUser user = userRepository.findByEntraOidForUpdate(command.userEntraObjectId().toString())
+        EntraUser user = userRepository.findByEntraOid(command.userEntraObjectId().toString())
                 .orElseThrow(() -> new UserNotFoundException(command.userEntraObjectId()));
-        entityManager.refresh(user, LockModeType.PESSIMISTIC_WRITE);
-
         if (!user.isMultiFirmUser()) {
             throw new UserProfileCreationConflictException(
                     UserProfileCreationConflictException.Reason.USER_NOT_MULTI_FIRM);
         }
 
-        Firm firm = firmRepository.findEnabledByIdForUpdate(command.firmId())
+        Firm firm = firmRepository.findById(command.firmId())
+                .filter(candidate -> Boolean.TRUE.equals(candidate.getEnabled()))
                 .orElseThrow(() -> new FirmNotFoundException(command.firmId().toString()));
         List<UserProfile> existingProfiles = profileRepository.findProfilesWithRolesByUserId(user.getId());
         if (existingProfiles.stream().anyMatch(profile -> profile.getFirm() != null
@@ -96,54 +91,30 @@ public class CreateUserProfileService {
         }
 
         List<AppRole> roles = loadAndValidateRoles(command, actor, firm);
-        Set<Office> offices = loadAndValidateOffices(command, firm);
-        boolean unrestrictedOfficeAccess = Boolean.TRUE.equals(command.unrestrictedOfficeAccess());
-        boolean legacySyncRequired = roles.stream().anyMatch(AppRole::isLegacySync);
+        loadAndValidateOffices(command, firm);
 
-        if (!roles.isEmpty()) {
-            Set<String> securityGroupIds = Stream.concat(
-                            existingProfiles.stream()
-                                    .filter(profile -> profile.getAppRoles() != null)
-                                    .flatMap(profile -> profile.getAppRoles().stream()),
-                            roles.stream())
-                    .map(AppRole::getApp)
-                    .map(app -> app.getSecurityGroupOid())
-                    .collect(Collectors.toSet());
-            techServicesClient.updateRoleAssignment(user.getEntraOid(), securityGroupIds);
-            logIfLocalCommitFails(command, securityGroupIds.size());
+        if (roles.isEmpty()) {
+            return persistenceService.save(command, actor.entraOid());
         }
-
-        UserProfile profile = UserProfile.builder()
-                .createdDate(LocalDateTime.now())
-                .createdBy(actor.entraOid())
-                .activeProfile(false)
-                .userType(UserType.EXTERNAL)
-                .entraUser(user)
-                .firm(firm)
-                .legacyUserId(UUID.randomUUID())
-                .appRoles(new HashSet<>(roles))
-                .offices(new HashSet<>(offices))
-                .userProfileStatus(user.getInvitationStatus() == null
-                        || user.getInvitationStatus() != uk.gov.justice.laa.datauserapi.model.InvitationStatus.VERIFICATION_SUCCESS
-                        ? UserProfileStatus.PENDING : UserProfileStatus.COMPLETE)
-                .silasStatus(calculateSilasStatus(user, roles, offices, unrestrictedOfficeAccess))
-                .lastCcmsSyncSuccessful(!legacySyncRequired)
-                .unrestrictedOfficeAccess(unrestrictedOfficeAccess)
-                .build();
-        profileRepository.save(profile);
-
-        if (legacySyncRequired) {
-            eventPublisher.publishEvent(new CreatedProfileCcmsSyncEvent(profile.getId(), actor.entraOid()));
+        Set<String> securityGroupIds = Stream.concat(
+                        existingProfiles.stream()
+                                .filter(profile -> profile.getAppRoles() != null)
+                                .flatMap(profile -> profile.getAppRoles().stream()),
+                        roles.stream())
+                .map(AppRole::getApp)
+                .map(App::getSecurityGroupOid)
+                .collect(Collectors.toSet());
+        techServicesClient.updateRoleAssignment(user.getEntraOid(), securityGroupIds);
+        try {
+            return persistenceService.save(command, actor.entraOid());
+        } catch (RuntimeException ex) {
+            log.error("Tech Services roles were updated but the local profile was not saved",
+                    kv("event", "tech_services_role_sync_reconciliation_required"),
+                    kv("userEntraObjectId", command.userEntraObjectId()),
+                    kv("firmId", command.firmId()),
+                    kv("securityGroupCount", securityGroupIds.size()), ex);
+            throw ex;
         }
-        log.info("Created user profile",
-                kv("userEntraObjectId", command.userEntraObjectId()),
-                kv("userProfileId", profile.getId()),
-                kv("firmId", command.firmId()),
-                kv("actorEntraOid", actor.entraOid()),
-                kv("initialRoleCount", roles.size()),
-                kv("initialOfficeCount", offices.size()),
-                kv("ccmsSyncRequired", legacySyncRequired));
-        return CreateUserProfileResult.created(profile.getId());
     }
 
     private List<AppRole> loadAndValidateRoles(
@@ -178,11 +149,14 @@ public class CreateUserProfileService {
         }
 
         Set<UUID> actorRoleIds = actorRoleIds(actor);
+        // Disabled assigning apps stay in the map as an empty set so the role remains restricted.
         Map<UUID, Set<UUID>> restrictions = appRoleRepository
                 .findAssignmentRestrictionsByAssignableRoleIds(uniqueRoleIds).stream()
                 .collect(Collectors.groupingBy(
                         assignment -> assignment.getAssignableRole().getId(),
-                        Collectors.mapping(assignment -> assignment.getAssigningRole().getId(), Collectors.toSet())));
+                        Collectors.mapping(assignment -> assignment.getAssigningRole(), Collectors.filtering(
+                                assigningRole -> assigningRole.getApp() != null && assigningRole.getApp().isEnabled(),
+                                Collectors.mapping(AppRole::getId, Collectors.toSet())))));
         for (AppRole role : roles) {
             Set<UUID> assigningRoleIds = restrictions.get(role.getId());
             if (assigningRoleIds != null && assigningRoleIds.stream().noneMatch(actorRoleIds::contains)) {
@@ -221,9 +195,9 @@ public class CreateUserProfileService {
             return Set.of();
         }
         return activeProfile.appRoles().stream()
-                .filter(java.util.Objects::nonNull)
-                .map(role -> role.id())
-                .filter(java.util.Objects::nonNull)
+                .filter(Objects::nonNull)
+                .map(AuthenticatedAppRole::id)
+                .filter(Objects::nonNull)
                 .collect(Collectors.toSet());
     }
 
@@ -233,31 +207,5 @@ public class CreateUserProfileService {
 
     private boolean allows(FirmType[] restrictions, FirmType type) {
         return restrictions == null || restrictions.length == 0 || Arrays.asList(restrictions).contains(type);
-    }
-
-    private UserProfileSilasStatus calculateSilasStatus(
-            EntraUser user, List<AppRole> roles, Set<Office> offices, boolean unrestrictedOfficeAccess) {
-        if (user.getInvitationStatus() != uk.gov.justice.laa.datauserapi.model.InvitationStatus.VERIFICATION_SUCCESS) {
-            return UserProfileSilasStatus.ACTIVATION_REQUIRED;
-        }
-        if (roles.isEmpty() || (!unrestrictedOfficeAccess && offices.isEmpty())) {
-            return UserProfileSilasStatus.NO_ACCESS_ASSIGNED;
-        }
-        return UserProfileSilasStatus.COMPLETE;
-    }
-
-    private void logIfLocalCommitFails(CreateUserProfileCommand command, int securityGroupCount) {
-        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-            @Override
-            public void afterCompletion(int status) {
-                if (status != STATUS_COMMITTED) {
-                    log.error("Tech Services roles were updated but the local profile transaction did not commit",
-                            kv("event", "tech_services_role_sync_reconciliation_required"),
-                            kv("userEntraObjectId", command.userEntraObjectId()),
-                            kv("firmId", command.firmId()),
-                            kv("securityGroupCount", securityGroupCount));
-                }
-            }
-        });
     }
 }

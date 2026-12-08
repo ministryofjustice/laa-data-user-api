@@ -95,8 +95,14 @@ multi-firm user without changing the account's active profile. Internal actors n
 may create profiles only for their own firm. The endpoint requires `user_data.admin`. Requested roles
 are checked against their user-type, firm-type and role-assignment restrictions, and requested offices
 must belong to the target firm. When roles are supplied, Tech Services is updated first with the
-consolidated security-group IDs from all existing profiles plus the requested roles; a failed update
-leaves the local profile uncreated. With no role IDs the operation is database-only. Newly assigned
+consolidated security-group IDs from all existing profiles plus the requested roles (and the configured
+default access group, which the PATCH would otherwise remove); a failed update leaves the local profile
+uncreated. No transaction or database lock spans the Tech Services call: validation is read-only, and
+`CreateUserProfilePersistenceService` then saves in a short transaction that locks the user and firm and
+rechecks multi-firm status and duplicate firm profiles. If that save fails after Tech Services succeeded, the
+profile is not created and `event=tech_services_role_sync_reconciliation_required` is logged; this residual
+risk is accepted by the team. A concurrent profile creation for the same user may also overwrite the other's
+security groups in Tech Services. With no role IDs the operation is database-only. Newly assigned
 legacy-sync roles trigger CCMS synchronization asynchronously after the profile transaction commits;
 failed or rejected sync work leaves `last_sync_successful=false` for the existing retry flow.
 

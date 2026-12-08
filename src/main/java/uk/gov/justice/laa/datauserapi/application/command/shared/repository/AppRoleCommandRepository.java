@@ -29,8 +29,6 @@ public interface AppRoleCommandRepository extends JpaRepository<AppRole, UUID> {
             JOIN FETCH assignment.assigningRole assigning
             JOIN FETCH assigning.app assigningApp
             WHERE assignable.id IN :roleIds
-                AND assignableApp.enabled = true
-                AND assigningApp.enabled = true
             """)
     List<RoleAssignment> findAssignmentRestrictionsByAssignableRoleIds(@Param("roleIds") Collection<UUID> roleIds);
 }

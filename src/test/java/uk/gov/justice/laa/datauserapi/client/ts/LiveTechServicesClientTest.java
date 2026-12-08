@@ -35,6 +35,7 @@ import uk.gov.justice.laa.datauserapi.dto.EntraUserDto;
 import uk.gov.justice.laa.datauserapi.exception.MissingEntraOidException;
 import uk.gov.justice.laa.datauserapi.exception.TechServicesClientException;
 import uk.gov.justice.laa.datauserapi.exception.TechServicesRoleAssignmentException;
+import uk.gov.justice.laa.datauserapi.exception.TechServicesTransportException;
 import uk.gov.justice.laa.datauserapi.application.command.service.DeleteUserTechServicesService;
 
 @ExtendWith(MockitoExtension.class)
@@ -115,7 +116,30 @@ class LiveTechServicesClientTest {
 
         ArgumentCaptor<UpdateSecurityGroupsRequest> request = ArgumentCaptor.forClass(UpdateSecurityGroupsRequest.class);
         verify(techServicesApi).patch(eq("test-unit/users/user-123"), request.capture(), eq("test-token"));
-        assertThat(request.getValue().getGroups()).containsExactlyInAnyOrderElementsOf(groups);
+        assertThat(request.getValue().getGroups()).containsExactlyInAnyOrder("group-one", "group-two", "test-group");
+    }
+
+    @Test
+    void updateRoleAssignmentRejectsBlankDefaultSecurityGroupBeforeCallingTechServices() {
+        LiveTechServicesClient unconfigured = new LiveTechServicesClient(accessTokenProvider, techServicesApi,
+                new TechServicesResultMapper(new ObjectMapper()), new EntraOidValidator(),
+                "test-unit", "activation_code_email", " ");
+
+        assertThatThrownBy(() -> unconfigured.updateRoleAssignment("user-123", Set.of("group-one")))
+                .isInstanceOfSatisfying(TechServicesRoleAssignmentException.class,
+                        ex -> assertThat(ex.status()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE));
+        verifyNoInteractions(techServicesApi);
+    }
+
+    @Test
+    void updateRoleAssignmentMapsTransportFailureToServiceUnavailable() {
+        when(accessTokenProvider.getAccessToken()).thenReturn("test-token");
+        when(techServicesApi.patch(eq("test-unit/users/user-123"), any(UpdateSecurityGroupsRequest.class), eq("test-token")))
+                .thenThrow(new TechServicesTransportException("connection refused", new java.io.IOException()));
+
+        assertThatThrownBy(() -> client.updateRoleAssignment("user-123", Set.of("group-one")))
+                .isInstanceOfSatisfying(TechServicesRoleAssignmentException.class,
+                        ex -> assertThat(ex.status()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE));
     }
 
     @Test

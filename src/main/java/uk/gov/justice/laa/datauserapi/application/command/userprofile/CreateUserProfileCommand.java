@@ -5,7 +5,6 @@ import jakarta.validation.constraints.Size;
 import uk.gov.justice.laa.datauserapi.application.command.policy.CreateUserProfileAuthorizationPolicy;
 import uk.gov.justice.laa.datauserapi.model.Permission;
 import uk.gov.justice.laa.datauserapi.security.rbac.RequiresPermission;
-import uk.gov.justice.laa.datauserapi.security.rbac.TargetsUser;
 
 import java.util.List;
 import java.util.UUID;
@@ -20,10 +19,5 @@ public record CreateUserProfileCommand(
         Boolean unrestrictedOfficeAccess,
         @Size(max = 500) List<@NotNull UUID> appRoleIds,
         @Size(max = 100) List<@NotNull UUID> officeIds
-) implements TargetsUser {
-
-    @Override
-    public UUID targetUserEntraObjectId() {
-        return userEntraObjectId;
-    }
+) {
 }

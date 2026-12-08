@@ -5,6 +5,7 @@ import static net.logstash.logback.argument.StructuredArguments.kv;
 import java.net.SocketTimeoutException;
 import java.net.http.HttpTimeoutException;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.TimeoutException;
@@ -214,8 +215,15 @@ public class LiveTechServicesClient implements TechServicesClient {
     @Override
     public void updateRoleAssignment(String entraOid, Set<String> securityGroupIds) {
         validator.validateEntraOid(entraOid, "security group update");
+        if (defaultSecurityGroup == null || defaultSecurityGroup.isBlank()) {
+            throw new TechServicesRoleAssignmentException(HttpStatus.SERVICE_UNAVAILABLE,
+                    TechServicesRoleAssignmentException.Reason.DOWNSTREAM_UNAVAILABLE, null);
+        }
+        // The PATCH replaces the user's groups, so the baseline access group provisioned on creation must be kept.
+        Set<String> groups = new HashSet<>(securityGroupIds);
+        groups.add(defaultSecurityGroup);
         UpdateSecurityGroupsRequest request = UpdateSecurityGroupsRequest.builder()
-                .groups(Set.copyOf(securityGroupIds))
+                .groups(Set.copyOf(groups))
                 .build();
         String accessToken;
         ResponseEntity<String> response;
@@ -256,7 +264,7 @@ public class LiveTechServicesClient implements TechServicesClient {
                     TechServicesRoleAssignmentException.Reason.DOWNSTREAM_TIMEOUT, cause);
         }
         if (downstreamStatus == HttpStatus.SERVICE_UNAVAILABLE || downstreamStatus == HttpStatus.TOO_MANY_REQUESTS
-                || cause instanceof TechServicesTokenException) {
+                || cause instanceof TechServicesTokenException || cause instanceof TechServicesTransportException) {
             return new TechServicesRoleAssignmentException(HttpStatus.SERVICE_UNAVAILABLE,
                     TechServicesRoleAssignmentException.Reason.DOWNSTREAM_UNAVAILABLE, cause);
         }

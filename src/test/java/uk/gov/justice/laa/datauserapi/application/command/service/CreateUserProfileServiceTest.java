@@ -1,16 +1,11 @@
 package uk.gov.justice.laa.datauserapi.application.command.service;
 
-import jakarta.persistence.EntityManager;
-import jakarta.persistence.LockModeType;
-import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
-import uk.gov.justice.laa.datauserapi.application.command.ccms.CreatedProfileCcmsSyncEvent;
 import uk.gov.justice.laa.datauserapi.application.command.shared.repository.AppRoleCommandRepository;
 import uk.gov.justice.laa.datauserapi.application.command.shared.repository.EntraUserCommandRepository;
 import uk.gov.justice.laa.datauserapi.application.command.shared.repository.FirmCommandRepository;
@@ -18,9 +13,8 @@ import uk.gov.justice.laa.datauserapi.application.command.shared.repository.Offi
 import uk.gov.justice.laa.datauserapi.application.command.shared.repository.UserProfileCommandRepository;
 import uk.gov.justice.laa.datauserapi.application.command.userprofile.CreateUserProfileCommand;
 import uk.gov.justice.laa.datauserapi.client.ts.TechServicesClient;
+import uk.gov.justice.laa.datauserapi.contracts.response.CreateUserProfileResult;
 import uk.gov.justice.laa.datauserapi.contracts.domain.FirmType;
-import uk.gov.justice.laa.datauserapi.contracts.domain.UserProfileSilasStatus;
-import uk.gov.justice.laa.datauserapi.contracts.domain.UserProfileStatus;
 import uk.gov.justice.laa.datauserapi.contracts.domain.UserType;
 import uk.gov.justice.laa.datauserapi.dto.AuthenticatedAppRole;
 import uk.gov.justice.laa.datauserapi.dto.AuthenticatedEntraUser;
@@ -45,7 +39,6 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.inOrder;
-import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -72,9 +65,7 @@ class CreateUserProfileServiceTest {
     @Mock
     private TechServicesClient techServicesClient;
     @Mock
-    private EntityManager entityManager;
-    @Mock
-    private org.springframework.context.ApplicationEventPublisher eventPublisher;
+    private CreateUserProfilePersistenceService persistenceService;
 
     private CreateUserProfileService service;
     private EntraUser user;
@@ -82,9 +73,8 @@ class CreateUserProfileServiceTest {
 
     @BeforeEach
     void setUp() {
-        TransactionSynchronizationManager.initSynchronization();
         service = new CreateUserProfileService(userRepository, profileRepository, firmRepository, appRoleRepository,
-                officeRepository, techServicesClient, entityManager, eventPublisher);
+                officeRepository, techServicesClient, persistenceService);
         user = EntraUser.builder()
                 .id(USER_ID)
                 .entraOid(USER_ENTRA_OID.toString())
@@ -92,42 +82,26 @@ class CreateUserProfileServiceTest {
                 .invitationStatus(InvitationStatus.VERIFICATION_SUCCESS)
                 .build();
         firm = Firm.builder().id(FIRM_ID).type(FirmType.LEGAL_SERVICES_PROVIDER).enabled(true).build();
-        lenient().when(userRepository.findByEntraOidForUpdate(USER_ENTRA_OID.toString())).thenReturn(Optional.of(user));
-        lenient().when(firmRepository.findEnabledByIdForUpdate(FIRM_ID)).thenReturn(Optional.of(firm));
+        lenient().when(userRepository.findByEntraOid(USER_ENTRA_OID.toString())).thenReturn(Optional.of(user));
+        lenient().when(firmRepository.findById(FIRM_ID)).thenReturn(Optional.of(firm));
         lenient().when(profileRepository.findProfilesWithRolesByUserId(USER_ID)).thenReturn(List.of());
-        lenient().when(profileRepository.save(any(UserProfile.class))).thenAnswer(invocation -> {
-            UserProfile profile = invocation.getArgument(0);
-            profile.setId(PROFILE_ID);
-            return profile;
-        });
-    }
-
-    @AfterEach
-    void clearTransactionSynchronization() {
-        if (TransactionSynchronizationManager.isSynchronizationActive()) {
-            TransactionSynchronizationManager.clearSynchronization();
-        }
+        lenient().when(persistenceService.save(any(), any()))
+                .thenReturn(CreateUserProfileResult.created(PROFILE_ID));
     }
 
     @Test
-    void createsDatabaseOnlyProfileWithoutTechServicesOrCcmsWhenNoRoleIdsAreIncluded() {
+    void savesWithoutTechServicesWhenNoRoleIdsAreIncluded() {
         when(officeRepository.findAllById(Set.of())).thenReturn(List.of());
 
         var result = service.create(command(null, null, null), actor(Set.of()));
 
-        assertThat(result.success()).isTrue();
         assertThat(result.userProfileId()).isEqualTo(PROFILE_ID);
-        var profile = org.mockito.ArgumentCaptor.forClass(UserProfile.class);
-        verify(profileRepository).save(profile.capture());
-        assertThat(profile.getValue().isActiveProfile()).isFalse();
-        assertThat(profile.getValue().getUserProfileStatus()).isEqualTo(UserProfileStatus.COMPLETE);
-        assertThat(profile.getValue().getSilasStatus()).isEqualTo(UserProfileSilasStatus.NO_ACCESS_ASSIGNED);
-        assertThat(profile.getValue().isLastCcmsSyncSuccessful()).isTrue();
-        verifyNoInteractions(techServicesClient, eventPublisher);
+        verify(persistenceService).save(command(null, null, null), ACTOR_OID.toString());
+        verifyNoInteractions(techServicesClient);
     }
 
     @Test
-    void synchronisesCombinedGroupsBeforePersistingProfileAndPublishesLegacySyncAfterward() {
+    void synchronisesCombinedGroupsBeforeSavingLocally() {
         AppRole existingRole = role(UUID.randomUUID(), "existing-group", false, null, null);
         UserProfile existingProfile = UserProfile.builder()
                 .id(UUID.randomUUID())
@@ -141,20 +115,32 @@ class CreateUserProfileServiceTest {
         when(appRoleRepository.findAssignmentRestrictionsByAssignableRoleIds(Set.of(selectedRole.getId())))
                 .thenReturn(List.of());
         when(officeRepository.findAllById(Set.of())).thenReturn(List.of());
-        InOrder order = inOrder(techServicesClient, profileRepository);
+        InOrder order = inOrder(techServicesClient, persistenceService);
+        CreateUserProfileCommand command = command(List.of(selectedRole.getId()), false, null);
 
-        var result = service.create(command(List.of(selectedRole.getId()), false, null), actor(Set.of()));
+        var result = service.create(command, actor(Set.of()));
 
         assertThat(result.userProfileId()).isEqualTo(PROFILE_ID);
         order.verify(techServicesClient).updateRoleAssignment(
                 USER_ENTRA_OID.toString(), Set.of("existing-group", "new-group"));
-        order.verify(profileRepository).save(any(UserProfile.class));
-        verify(eventPublisher).publishEvent(new CreatedProfileCcmsSyncEvent(PROFILE_ID, ACTOR_OID.toString()));
-        var profile = org.mockito.ArgumentCaptor.forClass(UserProfile.class);
-        verify(profileRepository).save(profile.capture());
-        assertThat(profile.getValue().getAppRoles()).containsExactly(selectedRole);
-        assertThat(profile.getValue().isLastCcmsSyncSuccessful()).isFalse();
-        verify(officeRepository).findAllById(Set.of());
+        order.verify(persistenceService).save(command, ACTOR_OID.toString());
+    }
+
+    @Test
+    void propagatesLocalSaveFailureAfterTechServicesSucceeds() {
+        AppRole selectedRole = role(UUID.randomUUID(), "new-group", false, null, null);
+        when(appRoleRepository.findAllWithAppsByIdIn(Set.of(selectedRole.getId()))).thenReturn(List.of(selectedRole));
+        when(appRoleRepository.findAssignmentRestrictionsByAssignableRoleIds(Set.of(selectedRole.getId())))
+                .thenReturn(List.of());
+        when(officeRepository.findAllById(Set.of())).thenReturn(List.of());
+        UserProfileCreationConflictException failure = new UserProfileCreationConflictException(
+                UserProfileCreationConflictException.Reason.DUPLICATE_PROFILE);
+        when(persistenceService.save(any(), any())).thenThrow(failure);
+
+        assertThatThrownBy(() -> service.create(command(List.of(selectedRole.getId()), null, null), actor(Set.of())))
+                .isSameAs(failure);
+
+        verify(techServicesClient).updateRoleAssignment(USER_ENTRA_OID.toString(), Set.of("new-group"));
     }
 
     @Test
@@ -173,8 +159,7 @@ class CreateUserProfileServiceTest {
         assertThatThrownBy(() -> service.create(command(List.of(selectedRole.getId()), null, null), actor(Set.of())))
                 .isSameAs(failure);
 
-        verify(profileRepository, never()).save(any());
-        verifyNoInteractions(eventPublisher);
+        verifyNoInteractions(persistenceService);
     }
 
     @Test
@@ -188,7 +173,7 @@ class CreateUserProfileServiceTest {
                                 UserProfileCreationConflictException.Reason.DUPLICATE_PROFILE));
 
         verifyNoInteractions(techServicesClient, appRoleRepository, officeRepository);
-        verify(profileRepository, never()).save(any());
+        verifyNoInteractions(persistenceService);
     }
 
     @Test
@@ -203,7 +188,7 @@ class CreateUserProfileServiceTest {
                                 UserProfileAssignmentException.Reason.ROLE_USER_TYPE_RESTRICTION));
 
         verifyNoInteractions(techServicesClient);
-        verify(profileRepository, never()).save(any());
+        verifyNoInteractions(persistenceService);
     }
 
     @Test
@@ -242,6 +227,28 @@ class CreateUserProfileServiceTest {
     }
 
     @Test
+    void rejectsRoleWhoseOnlyAssigningRoleIsInDisabledApp() {
+        AppRole selectedRole = role(UUID.randomUUID(), "new-group", false, null, null);
+        AppRole assigningRole = role(ACTOR_ROLE_ID, "actor-group", false, null, null);
+        assigningRole.getApp().setEnabled(false);
+        var restriction = uk.gov.justice.laa.datauserapi.entity.RoleAssignment.builder()
+                .assignableRole(selectedRole)
+                .assigningRole(assigningRole)
+                .build();
+        when(appRoleRepository.findAllWithAppsByIdIn(Set.of(selectedRole.getId()))).thenReturn(List.of(selectedRole));
+        when(appRoleRepository.findAssignmentRestrictionsByAssignableRoleIds(Set.of(selectedRole.getId())))
+                .thenReturn(List.of(restriction));
+
+        assertThatThrownBy(() -> service.create(
+                command(List.of(selectedRole.getId()), null, null), actor(Set.of(ACTOR_ROLE_ID))))
+                .isInstanceOfSatisfying(UserProfileAssignmentException.class,
+                        ex -> assertThat(ex.reason()).isEqualTo(
+                                UserProfileAssignmentException.Reason.ROLE_ASSIGNMENT_RESTRICTION));
+
+        verifyNoInteractions(techServicesClient);
+    }
+
+    @Test
     void rejectsOfficesWhenUnrestrictedAccessIsRequested() {
         UUID officeId = UUID.randomUUID();
 
@@ -252,7 +259,7 @@ class CreateUserProfileServiceTest {
                                 UserProfileAssignmentException.Reason.CONFLICTING_OFFICE_ACCESS));
 
         verifyNoInteractions(techServicesClient);
-        verify(profileRepository, never()).save(any());
+        verifyNoInteractions(persistenceService);
     }
 
     @Test
@@ -264,7 +271,7 @@ class CreateUserProfileServiceTest {
                         ex -> assertThat(ex.reason()).isEqualTo(
                                 UserProfileCreationConflictException.Reason.USER_NOT_MULTI_FIRM));
 
-        verifyNoInteractions(firmRepository, profileRepository, techServicesClient);
+        verifyNoInteractions(firmRepository, profileRepository, techServicesClient, persistenceService);
     }
 
     private static CreateUserProfileCommand command(

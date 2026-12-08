@@ -25,6 +25,7 @@ import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import uk.gov.justice.laa.datauserapi.application.command.handler.CreateUserProfileHandler;
 import uk.gov.justice.laa.datauserapi.application.command.policy.CreateUserProfileAuthorizationPolicy;
+import uk.gov.justice.laa.datauserapi.application.command.service.CreateUserProfilePersistenceService;
 import uk.gov.justice.laa.datauserapi.application.command.service.CreateUserProfileService;
 import uk.gov.justice.laa.datauserapi.application.command.shared.repository.EntraUserCommandRepository;
 import uk.gov.justice.laa.datauserapi.application.command.userprofile.CreateUserProfileCommand;
@@ -66,10 +67,12 @@ class CreateUserProfileConcurrencyIntegrationTest {
     private static final UUID USER_ID = new UUID(0, 100);
     private static final UUID USER_OID = new UUID(0, 101);
     private static final UUID FIRM_ID = new UUID(0, 102);
+    private static final String ACTOR_OID = UUID.randomUUID().toString();
 
     @Autowired private JdbcTemplate jdbc;
     @Autowired private PlatformTransactionManager transactionManager;
     @Autowired private CreateUserProfileHandler handler;
+    @Autowired private CreateUserProfilePersistenceService persistenceService;
 
     @BeforeEach
     void seed() {
@@ -93,16 +96,15 @@ class CreateUserProfileConcurrencyIntegrationTest {
         try {
             Future<CreateUserProfileResult> first = executor.submit(() ->
                     new TransactionTemplate(transactionManager).execute(status -> {
-                        CreateUserProfileResult result = handler.handle(command(), actor());
+                        CreateUserProfileResult result = persistenceService.save(command(), ACTOR_OID);
                         firstHandled.countDown();
                         await(releaseFirst);
                         return result;
                     }));
-            Future<CreateUserProfileResult> second = executor.submit(() ->
-                    new TransactionTemplate(transactionManager).execute(status -> {
-                        await(firstHandled);
-                        return handler.handle(command(), actor());
-                    }));
+            Future<CreateUserProfileResult> second = executor.submit(() -> {
+                await(firstHandled);
+                return handler.handle(command(), actor());
+            });
 
             try {
                 awaitWaitingOnLock();
@@ -171,7 +173,7 @@ class CreateUserProfileConcurrencyIntegrationTest {
     @EnableTransactionManagement(proxyTargetClass = true)
     @EnableJpaRepositories(basePackageClasses = EntraUserCommandRepository.class)
     @Import({RbacMethodSecurityConfig.class, CreateUserProfileHandler.class, CreateUserProfileService.class,
-        CreateUserProfileAuthorizationPolicy.class})
+        CreateUserProfilePersistenceService.class, CreateUserProfileAuthorizationPolicy.class})
     static class Config {
         @Bean
         TechServicesClient techServicesClient() {

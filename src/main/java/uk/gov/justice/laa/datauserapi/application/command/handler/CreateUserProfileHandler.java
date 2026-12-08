@@ -1,6 +1,7 @@
 package uk.gov.justice.laa.datauserapi.application.command.handler;
 
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import uk.gov.justice.laa.datauserapi.application.command.service.CreateUserProfileService;
 import uk.gov.justice.laa.datauserapi.application.command.userprofile.CreateUserProfileCommand;
@@ -17,7 +18,8 @@ public class CreateUserProfileHandler implements CommandHandler<CreateUserProfil
     }
 
     @Override
-    @Transactional
+    // Tech Services is called during the flow, so no transaction may span it; local writes use short transactions.
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public CreateUserProfileResult handle(CreateUserProfileCommand command, AuthenticatedEntraUser actor) {
         return service.create(command, actor);
     }
