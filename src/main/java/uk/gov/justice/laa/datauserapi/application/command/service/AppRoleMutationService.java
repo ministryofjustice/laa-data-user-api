@@ -33,8 +33,8 @@ import uk.gov.justice.laa.datauserapi.entity.AppRole;
 import uk.gov.justice.laa.datauserapi.entity.EntraUser;
 import uk.gov.justice.laa.datauserapi.entity.UserProfile;
 import uk.gov.justice.laa.datauserapi.exception.RoleManagementValidationException;
-import uk.gov.justice.laa.datauserapi.exception.RoleManagementProfileNotFoundException;
 import uk.gov.justice.laa.datauserapi.exception.RoleManagementOwnershipChangedException;
+import uk.gov.justice.laa.datauserapi.exception.UserProfileNotFoundException;
 import uk.gov.justice.laa.datauserapi.model.Permission;
 
 @Slf4j
@@ -123,12 +123,12 @@ public class AppRoleMutationService {
             Function<UserProfile, Set<AppRole>> update) {
         UUID profileId = command.targetUserProfileId();
         UUID accountId = profileRepository.findRoleManagementAccountId(profileId)
-                .orElseThrow(() -> new RoleManagementProfileNotFoundException(profileId));
+                .orElseThrow(() -> new UserProfileNotFoundException(profileId));
         EntraUser account = entraUserRepository.findByIdForUpdate(accountId)
-                .orElseThrow(() -> new RoleManagementProfileNotFoundException(profileId));
+                .orElseThrow(() -> new UserProfileNotFoundException(profileId));
         entityManager.refresh(account, LockModeType.PESSIMISTIC_WRITE);
         UserProfile profile = profileRepository.findByIdForUpdate(profileId)
-                .orElseThrow(() -> new RoleManagementProfileNotFoundException(profileId));
+                .orElseThrow(() -> new UserProfileNotFoundException(profileId));
         entityManager.refresh(profile, LockModeType.PESSIMISTIC_WRITE);
         if (!accountId.equals(profile.getEntraUser().getId())) {
             throw new RoleManagementOwnershipChangedException(profileId);
@@ -140,9 +140,10 @@ public class AppRoleMutationService {
         Set<UUID> updatedRoleIds = updatedRoles.stream().map(AppRole::getId).collect(Collectors.toSet());
         Set<Permission> requiredPermissions = permissionPolicy.requiredPermissions(
                 command, profile.getUserType(), existingRoleIds, updatedRoleIds);
-        if (!permissionPolicy.evaluate(new RoleManagementAuthorizationContext(true,
+        if (!permissionPolicy.evaluate(new RoleManagementAuthorizationContext(true, profileId, profile.getUserType(),
                 profile.getFirm() == null ? null : profile.getFirm().getId(),
-                requiredPermissions), actor).granted()) {
+                requiredPermissions, command instanceof UpdateAppRolesCommand && existingRoleIds.equals(updatedRoleIds)),
+                actor).granted()) {
             throw new AccessDeniedException("The actor is not authorised to manage these profile roles.");
         }
         if (existingRoles.equals(updatedRoles)) {

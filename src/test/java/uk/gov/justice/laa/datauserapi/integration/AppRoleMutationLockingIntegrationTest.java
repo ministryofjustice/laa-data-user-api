@@ -208,6 +208,29 @@ class AppRoleMutationLockingIntegrationTest {
     }
 
     @Test
+    void updateThatBecomesNoOpRechecksVisibilityUnderTheLock() {
+        jdbc.update("DELETE FROM user_profile_app_role WHERE user_profile_id = ?", PROFILE_ID);
+        UpdateAppRolesCommand command = new UpdateAppRolesCommand(PROFILE_ID, Map.of(APP_ID, Set.of(ROLE_ID)));
+        AuthenticatedEntraUser assignOnlyActor = actorWithPermissions(Permission.ASSIGN_INTERNAL_USER_ROLES);
+        EntityManager requestEntityManager = entityManagerFactory.createEntityManager();
+        TransactionSynchronizationManager.bindResource(entityManagerFactory, new EntityManagerHolder(requestEntityManager));
+        try {
+            assertThat(policyResolver.resolve(command).requireProfileVisibility()).isFalse();
+            jdbc.update("INSERT INTO user_profile_app_role (user_profile_id, app_role_id) VALUES (?, ?)",
+                    PROFILE_ID, ROLE_ID);
+
+            assertThatThrownBy(() -> service.update(command, assignOnlyActor))
+                    .isInstanceOf(AccessDeniedException.class);
+            assertThat(jdbc.queryForList("SELECT app_role_id FROM user_profile_app_role WHERE user_profile_id = ?",
+                    UUID.class, PROFILE_ID)).containsExactly(ROLE_ID);
+            org.mockito.Mockito.verifyNoInteractions(techServicesClient);
+        } finally {
+            TransactionSynchronizationManager.unbindResource(entityManagerFactory);
+            requestEntityManager.close();
+        }
+    }
+
+    @Test
     void lockedAssignmentPreservesRolesAddedAfterPolicyRead() {
         UUID addedAppId = UUID.randomUUID();
         UUID concurrentRoleId = UUID.randomUUID();

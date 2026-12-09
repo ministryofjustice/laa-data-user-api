@@ -46,6 +46,7 @@ import uk.gov.justice.laa.datauserapi.entity.AppRole;
 import uk.gov.justice.laa.datauserapi.entity.EntraUser;
 import uk.gov.justice.laa.datauserapi.entity.UserProfile;
 import uk.gov.justice.laa.datauserapi.exception.RoleManagementValidationException;
+import uk.gov.justice.laa.datauserapi.exception.UserProfileNotFoundException;
 import uk.gov.justice.laa.datauserapi.model.AppType;
 import uk.gov.justice.laa.datauserapi.model.Permission;
 
@@ -98,6 +99,24 @@ class AppRoleMutationServiceTest {
                 .activeProfile(true).userType(UserType.INTERNAL).appRoles(Set.of(actorRole)).build();
         actor = AuthenticatedEntraUser.builder().id(actorId).entraOid("actor-oid")
                 .activeProfile(activeProfile).build();
+    }
+
+    @Test
+    void lockedNoOpUpdateRequiresProfileVisibility() {
+        assertThatThrownBy(() -> service.update(new UpdateAppRolesCommand(profileId, Map.of()), actor))
+                .isInstanceOf(AccessDeniedException.class);
+        verifyNoInteractions(techServicesClient);
+        verify(profileRepository, never()).saveAndFlush(any());
+    }
+
+    @Test
+    void profileRemovedBeforeLockUsesGenericProfileNotFound() {
+        when(profileRepository.findByIdForUpdate(profileId)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> service.remove(new RemoveAppRolesCommand(profileId, null, null), actor))
+                .isInstanceOf(UserProfileNotFoundException.class);
+        verifyNoInteractions(techServicesClient);
+        verify(profileRepository, never()).saveAndFlush(any());
     }
 
     @Test
@@ -255,6 +274,36 @@ class AppRoleMutationServiceTest {
 
         verifyNoInteractions(techServicesClient);
         verify(profileRepository, never()).saveAndFlush(any());
+    }
+
+    @ParameterizedTest
+    @CsvSource({"INTERNAL, true", "INTERNAL, false", "EXTERNAL, true", "EXTERNAL, false"})
+    void emptyUserTypeRestrictionAllowsAssignmentAndUpdateForBothUserTypes(UserType targetType, boolean assign) {
+        UUID roleId = UUID.randomUUID();
+        AppRole role = role(roleId, false, false);
+        role.setUserTypeRestriction(new UserType[0]);
+        profile.setUserType(targetType);
+        Permission permission = targetType == UserType.INTERNAL
+                ? Permission.ASSIGN_INTERNAL_USER_ROLES : Permission.ASSIGN_EXTERNAL_USER_ROLES;
+        AuthenticatedAppRole actorRole = new AuthenticatedAppRole(UUID.randomUUID(), "Admin", 0, "ADMIN",
+                false, null, null, "Admin", true, null, Set.of(permission));
+        AuthenticatedEntraUser permittedActor = AuthenticatedEntraUser.builder().id(actorId).entraOid("actor-oid")
+                .activeProfile(AuthenticatedUserProfile.builder().activeProfile(true).userType(UserType.INTERNAL)
+                        .appRoles(Set.of(actorRole)).build()).build();
+        when(roleRepository.findEnabledRoles(Set.of(roleId))).thenReturn(List.of(role));
+        if (!assign) {
+            when(appRepository.findEnabledApps(Set.of(role.getApp().getId()))).thenReturn(List.of(role.getApp()));
+        }
+
+        var outcome = assign
+                ? service.assign(new AssignAppRolesCommand(profileId, Set.of(roleId)), permittedActor)
+                : service.update(new UpdateAppRolesCommand(profileId, Map.of(role.getApp().getId(), Set.of(roleId))),
+                        permittedActor);
+
+        assertThat(outcome.result().success()).isTrue();
+        assertThat(profile.getAppRoles()).containsExactly(role);
+        verify(techServicesClient).updateUserSecurityGroups("user-oid", Set.of("application-group"));
+        verify(profileRepository).saveAndFlush(profile);
     }
 
     @Test

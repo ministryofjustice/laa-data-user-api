@@ -16,6 +16,7 @@ import uk.gov.justice.laa.datauserapi.security.rbac.AuthorizationPolicy;
 import uk.gov.justice.laa.datauserapi.security.rbac.InvalidAuthorizationConfigurationException;
 import uk.gov.justice.laa.datauserapi.security.rbac.PolicyDecision;
 import uk.gov.justice.laa.datauserapi.security.rbac.PolicyDenialReason;
+import uk.gov.justice.laa.datauserapi.security.rbac.ProfileVisibility;
 import java.util.Set;
 import java.util.UUID;
 
@@ -37,6 +38,11 @@ public class RoleManagementPermissionPolicy implements AuthorizationPolicy<RoleM
                 && (activeProfile.firmId() == null || context.targetFirmId() == null
                     || !activeProfile.firmId().equals(context.targetFirmId()))) {
             return PolicyDecision.deny(PolicyDenialReason.POLICY_DENIED);
+        }
+        if (context.requireProfileVisibility()
+                && !ProfileVisibility.isVisible(actor, context.targetProfileId(),
+                        context.targetUserType(), context.targetFirmId())) {
+            return PolicyDecision.deny(PolicyDenialReason.TARGET_PROFILE_NOT_VISIBLE);
         }
         boolean permitted = ActorPermissions.of(actor).containsAll(context.requiredPermissions());
         return permitted ? PolicyDecision.allow() : PolicyDecision.deny(PolicyDenialReason.POLICY_DENIED);

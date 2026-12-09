@@ -2,6 +2,8 @@ package uk.gov.justice.laa.datauserapi.application.command.service;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.mockito.ArgumentCaptor;
 import org.springframework.retry.support.RetryTemplate;
 import uk.gov.justice.laa.datauserapi.application.command.dto.CcmsRoleChangeRequest;
@@ -131,6 +133,28 @@ class CcmsRoleChangeDeliveryServiceTest {
 
         verifyNoInteractions(sender);
         verify(persistence, never()).markSuccessful(any(CcmsRoleChangeRequest.class), any(String.class));
+    }
+
+    @ParameterizedTest
+    @MethodSource("unavailableQueueUrls")
+    void unavailableChangedQueueDoesNotPreventDeliveryToConfiguredQueue(Optional<String> unavailableQueue) {
+        String unavailableApp = "unavailable-app";
+        String availableApp = "available-app";
+        when(queues.getSqsQueueUrl(unavailableApp)).thenReturn(unavailableQueue);
+        var request = request(Set.of(appId, UUID.randomUUID()), true);
+        when(persistence.load(request)).thenReturn(Optional.of(snapshot(
+                Map.of(unavailableApp, Set.of("unavailable-role"), availableApp, Set.of("available-role")))));
+
+        service.deliver(request, ACTOR_OID);
+
+        verify(sender).sendRoleChangeMessage(eq(profile), eq(availableApp), eq(Set.of("available-role")),
+                eq(DELIVERY_TIMESTAMP), any(UUID.class));
+        verifyNoMoreInteractions(sender);
+        verify(persistence, never()).markSuccessful(any(CcmsRoleChangeRequest.class), any(String.class));
+    }
+
+    private static java.util.stream.Stream<Optional<String>> unavailableQueueUrls() {
+        return java.util.stream.Stream.of(Optional.empty(), Optional.of(""), Optional.of("  "), Optional.of("NONE"));
     }
 
     @Test

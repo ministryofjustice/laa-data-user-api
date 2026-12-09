@@ -108,14 +108,6 @@ class GlobalExceptionHandlerTest {
     }
 
     @Test
-    void roleManagementMissingProfileMapsToNotFound() {
-        var response = handler.handleNotFound(
-                new RoleManagementProfileNotFoundException(UUID.randomUUID()), request);
-
-        assertEquals(HttpStatus.NOT_FOUND, response.getStatusCode());
-    }
-
-    @Test
     void createUserSystemFailureIsLoggedAtError() {
         var response = handler.handleCreateUser(
                 new CreateUserException(CreateUserException.Reason.IDENTITY_PROVIDER_FAILURE,

@@ -14,7 +14,7 @@ import uk.gov.justice.laa.datauserapi.application.command.userprofile.RemoveAppR
 import uk.gov.justice.laa.datauserapi.application.command.userprofile.RoleManagementOperation;
 import uk.gov.justice.laa.datauserapi.application.command.userprofile.UpdateAppRolesCommand;
 import uk.gov.justice.laa.datauserapi.entity.AppRole;
-import uk.gov.justice.laa.datauserapi.exception.RoleManagementProfileNotFoundException;
+import uk.gov.justice.laa.datauserapi.exception.UserProfileNotFoundException;
 import uk.gov.justice.laa.datauserapi.security.rbac.AuthorizationPolicy;
 import uk.gov.justice.laa.datauserapi.security.rbac.AuthorizationPolicyInputResolver;
 import uk.gov.justice.laa.datauserapi.security.rbac.InvalidAuthorizationConfigurationException;
@@ -45,7 +45,7 @@ public class RoleManagementPolicyInputResolver
     @Override
     public RoleManagementAuthorizationContext resolve(RoleManagementOperation command) {
         var profile = profileRepository.findRoleManagementProfile(command.targetUserProfileId())
-                .orElseThrow(() -> new RoleManagementProfileNotFoundException(command.targetUserProfileId()));
+                .orElseThrow(() -> new UserProfileNotFoundException(command.targetUserProfileId()));
         Set<AppRole> currentRoles = profile.getAppRoles() == null ? Set.of() : profile.getAppRoles();
         Set<UUID> currentIds = currentRoles.stream().map(AppRole::getId).collect(Collectors.toSet());
         Set<UUID> updatedIds = new HashSet<>(currentIds);
@@ -68,8 +68,10 @@ public class RoleManagementPolicyInputResolver
         } else {
             throw new InvalidAuthorizationConfigurationException("Unsupported role management operation");
         }
-        return new RoleManagementAuthorizationContext(true, profile.getFirm() == null ? null : profile.getFirm().getId(),
-                permissionPolicy.requiredPermissions(command, profile.getUserType(), currentIds, updatedIds));
+        return new RoleManagementAuthorizationContext(true, profile.getId(), profile.getUserType(),
+                profile.getFirm() == null ? null : profile.getFirm().getId(),
+                permissionPolicy.requiredPermissions(command, profile.getUserType(), currentIds, updatedIds),
+                command instanceof UpdateAppRolesCommand && currentIds.equals(updatedIds));
     }
 
     private Set<UUID> nullSafe(Set<UUID> values) {

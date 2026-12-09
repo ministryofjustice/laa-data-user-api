@@ -16,6 +16,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.aop.support.AopUtils;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -44,7 +45,7 @@ import uk.gov.justice.laa.datauserapi.entity.App;
 import uk.gov.justice.laa.datauserapi.entity.AppRole;
 import uk.gov.justice.laa.datauserapi.entity.UserProfile;
 import uk.gov.justice.laa.datauserapi.entity.Firm;
-import uk.gov.justice.laa.datauserapi.exception.RoleManagementProfileNotFoundException;
+import uk.gov.justice.laa.datauserapi.exception.UserProfileNotFoundException;
 import uk.gov.justice.laa.datauserapi.application.command.userprofile.UpdateAppRolesCommand;
 import uk.gov.justice.laa.datauserapi.application.command.userprofile.RemoveAppRolesCommand;
 import uk.gov.justice.laa.datauserapi.model.AppType;
@@ -194,8 +195,54 @@ class RoleManagementRbacIntegrationTest {
                 new UpdateAppRolesCommand(profileId, java.util.Map.of(appId, Set.of(roleId))), actor);
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void noOpUpdateDeniesInternalActorWithoutProfileViewPermission(boolean emptySelection) {
+        UUID profileId = UUID.randomUUID();
+        UUID roleId = UUID.randomUUID();
+        App app = app();
+        UserProfile target = UserProfile.builder().id(profileId).userType(UserType.INTERNAL)
+                .appRoles(Set.of(role(roleId, app))).build();
+        AuthenticatedEntraUser actor = RbacTestActors.actorWith(Permission.ASSIGN_INTERNAL_USER_ROLES);
+        authenticate();
+        when(profileRepository.findRoleManagementProfile(profileId)).thenReturn(Optional.of(target));
+
+        Map<UUID, Set<UUID>> selection = emptySelection ? Map.of() : Map.of(app.getId(), Set.of(roleId));
+        assertThatThrownBy(() -> updateHandler.handle(new UpdateAppRolesCommand(profileId, selection), actor))
+                .isInstanceOf(AccessDeniedException.class);
+        verifyNoInteractions(mutationService);
+    }
+
     @Test
-    void missingProfileRaisesFeatureNotFoundForAllHandlersAndActorTypes() {
+    void noOpUpdateAppliesExternalOwnProfileAndSameFirmVisibility() {
+        UUID firmId = UUID.randomUUID();
+        AuthenticatedEntraUser actor = RbacTestActors.externalActorWith(firmId);
+        UUID ownId = actor.activeProfile().id();
+        UUID colleagueId = UUID.randomUUID();
+        UserProfile own = UserProfile.builder().id(ownId).userType(UserType.EXTERNAL)
+                .firm(Firm.builder().id(firmId).build()).appRoles(Set.of()).build();
+        UserProfile colleague = UserProfile.builder().id(colleagueId).userType(UserType.EXTERNAL)
+                .firm(Firm.builder().id(firmId).build()).appRoles(Set.of()).build();
+        authenticate();
+        when(profileRepository.findRoleManagementProfile(ownId)).thenReturn(Optional.of(own));
+        when(profileRepository.findRoleManagementProfile(colleagueId)).thenReturn(Optional.of(colleague));
+
+        UpdateAppRolesCommand ownCommand = new UpdateAppRolesCommand(ownId, Map.of());
+        updateHandler.handle(ownCommand, actor);
+        verify(mutationService).update(ownCommand, actor);
+        clearInvocations(mutationService);
+        assertThatThrownBy(() -> updateHandler.handle(new UpdateAppRolesCommand(colleagueId, Map.of()), actor))
+                .isInstanceOf(AccessDeniedException.class);
+        verifyNoInteractions(mutationService);
+
+        AuthenticatedEntraUser viewer = RbacTestActors.externalActorWith(firmId, Permission.VIEW_EXTERNAL_USER);
+        UpdateAppRolesCommand colleagueCommand = new UpdateAppRolesCommand(colleagueId, Map.of());
+        updateHandler.handle(colleagueCommand, viewer);
+        verify(mutationService).update(colleagueCommand, viewer);
+    }
+
+    @Test
+    void missingProfileRaisesGenericProfileNotFoundForAllHandlersAndActorTypes() {
         UUID profileId = UUID.randomUUID();
         when(profileRepository.findRoleManagementProfile(profileId)).thenReturn(java.util.Optional.empty());
         SecurityContextHolder.getContext().setAuthentication(
@@ -205,11 +252,11 @@ class RoleManagementRbacIntegrationTest {
                 RbacTestActors.actorWith(Permission.ASSIGN_INTERNAL_USER_ROLES),
                 RbacTestActors.externalActorWith(UUID.randomUUID(), Permission.ASSIGN_EXTERNAL_USER_ROLES))) {
             assertThatThrownBy(() -> handler.handle(new AssignAppRolesCommand(profileId, Set.of()), actor))
-                    .isInstanceOf(RoleManagementProfileNotFoundException.class);
+                    .isInstanceOf(UserProfileNotFoundException.class);
             assertThatThrownBy(() -> removeHandler.handle(new RemoveAppRolesCommand(profileId, null, null), actor))
-                    .isInstanceOf(RoleManagementProfileNotFoundException.class);
+                    .isInstanceOf(UserProfileNotFoundException.class);
             assertThatThrownBy(() -> updateHandler.handle(new UpdateAppRolesCommand(profileId, java.util.Map.of()), actor))
-                    .isInstanceOf(RoleManagementProfileNotFoundException.class);
+                    .isInstanceOf(UserProfileNotFoundException.class);
         }
         verifyNoInteractions(mutationService);
     }

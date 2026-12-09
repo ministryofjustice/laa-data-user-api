@@ -18,7 +18,7 @@ class RoleManagementPermissionPolicyTest {
     @Test
     void missingInactiveOrUntypedActiveProfileFailsClosedForNoOp() {
         UUID firm = UUID.randomUUID();
-        var context = new RoleManagementAuthorizationContext(true, firm, Set.of());
+        var context = new RoleManagementAuthorizationContext(true, UUID.randomUUID(), UserType.EXTERNAL, firm, Set.of(), false);
         var missing = AuthenticatedEntraUser.builder().build();
         var inactive = actor(false, UserType.EXTERNAL, firm);
         var untyped = actor(true, null, firm);
@@ -34,13 +34,17 @@ class RoleManagementPermissionPolicyTest {
         UUID firm = UUID.randomUUID();
         var actor = actor(true, UserType.EXTERNAL, firm);
 
-        assertThat(policy.evaluate(new RoleManagementAuthorizationContext(true, null, Set.of()), actor).granted())
+        assertThat(policy.evaluate(new RoleManagementAuthorizationContext(true, UUID.randomUUID(), UserType.EXTERNAL,
+                null, Set.of(), false), actor).granted())
                 .isFalse();
-        assertThat(policy.evaluate(new RoleManagementAuthorizationContext(true, UUID.randomUUID(), Set.of()), actor)
+        assertThat(policy.evaluate(new RoleManagementAuthorizationContext(true, UUID.randomUUID(), UserType.EXTERNAL,
+                UUID.randomUUID(), Set.of(), false), actor)
                 .granted()).isFalse();
-        assertThat(policy.evaluate(new RoleManagementAuthorizationContext(true, firm, Set.of()),
+        assertThat(policy.evaluate(new RoleManagementAuthorizationContext(true, UUID.randomUUID(), UserType.EXTERNAL,
+                firm, Set.of(), false),
                 actor(true, UserType.EXTERNAL, null)).granted()).isFalse();
-        assertThat(policy.evaluate(new RoleManagementAuthorizationContext(true, firm, Set.of()), actor).granted())
+        assertThat(policy.evaluate(new RoleManagementAuthorizationContext(true, UUID.randomUUID(), UserType.EXTERNAL,
+                firm, Set.of(), false), actor).granted())
                 .isTrue();
     }
 

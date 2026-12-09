@@ -70,8 +70,15 @@ public class CcmsRoleChangeDeliveryService {
         Map<String, String> representativeApps = new HashMap<>();
         Map<String, Set<String>> rolesByQueue = new HashMap<>();
         for (var entry : snapshot.desiredRolesByApplication().entrySet()) {
-            String queue = queueUrl(entry.getKey())
-                    .orElseThrow(() -> new CcmsSyncException(CcmsSyncException.Reason.DOWNSTREAM_UNAVAILABLE));
+            var queueUrl = queueUrl(entry.getKey());
+            if (queueUrl.isEmpty()) {
+                successful = false;
+                log.warn("CCMS role change queue is unavailable",
+                        kv("profileId", request.profileId()), kv("applicationEntraOid", entry.getKey()),
+                        kv("actorEntraOid", actorOid), kv("reason", CcmsSyncException.Reason.DOWNSTREAM_UNAVAILABLE));
+                continue;
+            }
+            String queue = queueUrl.get();
             representativeApps.putIfAbsent(queue, entry.getKey());
             rolesByQueue.computeIfAbsent(queue, key -> new HashSet<>()).addAll(entry.getValue());
         }

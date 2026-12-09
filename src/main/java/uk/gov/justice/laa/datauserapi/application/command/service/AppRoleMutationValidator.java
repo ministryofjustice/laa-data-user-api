@@ -103,7 +103,7 @@ public class AppRoleMutationValidator {
     }
 
     private boolean permits(UserType[] restriction, UserType userType) {
-        return restriction == null || Arrays.asList(restriction).contains(userType);
+        return restriction == null || restriction.length == 0 || Arrays.asList(restriction).contains(userType);
     }
 
     private boolean permits(FirmType[] restriction, FirmType firmType) {
