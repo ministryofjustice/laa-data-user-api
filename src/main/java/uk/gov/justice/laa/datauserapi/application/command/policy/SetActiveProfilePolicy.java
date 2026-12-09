@@ -21,6 +21,9 @@ public class SetActiveProfilePolicy implements AuthorizationPolicy<SetActiveProf
         if (activeProfile == null || !activeProfile.activeProfile() || activeProfile.userType() != UserType.EXTERNAL) {
             return PolicyDecision.deny(PolicyDenialReason.ACTOR_NOT_EXTERNAL_USER);
         }
+        if (!actor.multiFirmUser()) {
+            return PolicyDecision.deny(PolicyDenialReason.ACTOR_NOT_MULTI_FIRM_USER);
+        }
 
         if (context == null || !context.profileExists()) {
             return PolicyDecision.deny(PolicyDenialReason.TARGET_PROFILE_NOT_FOUND);
@@ -42,14 +45,21 @@ public class SetActiveProfilePolicy implements AuthorizationPolicy<SetActiveProf
                 : PolicyDecision.deny(PolicyDenialReason.TARGET_PROFILE_INTERNAL);
     }
 
-    public PolicyDecision evaluateCurrentState(
-            SetActiveProfileContext context, AuthenticatedEntraUser actor, boolean activeExternalProfile) {
+    /**
+     * Re-evaluates with freshly verified (e.g. under a row lock) actor state, rather than trusting
+     * the token claims used by {@link #evaluate}.
+     */
+    public PolicyDecision evaluateCurrentState(SetActiveProfileContext context, AuthenticatedEntraUser actor,
+            boolean activeExternalProfile, boolean multiFirmUser) {
         PolicyDecision decision = evaluate(context, actor);
         if (!decision.granted()) {
             return decision;
         }
-        return activeExternalProfile
+        if (!activeExternalProfile) {
+            return PolicyDecision.deny(PolicyDenialReason.ACTOR_NOT_EXTERNAL_USER);
+        }
+        return multiFirmUser
                 ? decision
-                : PolicyDecision.deny(PolicyDenialReason.ACTOR_NOT_EXTERNAL_USER);
+                : PolicyDecision.deny(PolicyDenialReason.ACTOR_NOT_MULTI_FIRM_USER);
     }
 }

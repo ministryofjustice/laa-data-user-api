@@ -20,8 +20,8 @@ import uk.gov.justice.laa.datauserapi.application.query.queryuserbyid.GetUserAcc
 import uk.gov.justice.laa.datauserapi.application.query.handler.SearchUsersHandler;
 import uk.gov.justice.laa.datauserapi.application.query.queryusersearch.SearchUsersQuery;
 import uk.gov.justice.laa.datauserapi.application.query.service.UserAccountQueryService;
-import uk.gov.justice.laa.datauserapi.contracts.response.UserAccountSummaryPage;
 import uk.gov.justice.laa.datauserapi.contracts.response.UserProfileDetailView;
+import uk.gov.justice.laa.datauserapi.contracts.response.UserProfileQueryPage;
 import uk.gov.justice.laa.datauserapi.contracts.response.UserProfileSummaryView;
 import uk.gov.justice.laa.datauserapi.contracts.response.UserProfileSummaryList;
 import uk.gov.justice.laa.datauserapi.contracts.response.UserView;
@@ -64,9 +64,9 @@ public class UserAccountQueryController {
     }
 
     @GetMapping("/users")
-    public ResponseEntity<UserAccountSummaryPage> searchUsers(
+    public ResponseEntity<UserProfileQueryPage> searchUsers(
             @Valid @ModelAttribute UserSearchCriteria criteria, @AuthenticationPrincipal AuthenticatedEntraUser authenticatedUser) {
-        UserAccountSummaryPage readModel = searchUsersHandler.handle(new SearchUsersQuery(criteria), authenticatedUser);
+        UserProfileQueryPage readModel = searchUsersHandler.handle(new SearchUsersQuery(criteria), authenticatedUser);
         return ResponseEntity.ok(readModel);
     }
 

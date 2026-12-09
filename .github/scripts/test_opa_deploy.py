@@ -73,7 +73,7 @@ if os.environ.get("TEST_REAL_DOCKER") == "1":
 bundle_dir = next(arg.split(":", 1)[0] for arg in sys.argv if arg.endswith(":/bundle"))
 if os.environ.get("TEST_OPA_BINARY"):
     policies = next(arg[:-len(":/policies:ro")] for arg in sys.argv if arg.endswith(":/policies:ro"))
-    assert sys.argv[-6:] == ["openpolicyagent/opa:0.68.0", "build", "-b", "-o",
+    assert sys.argv[-6:] == ["openpolicyagent/opa:1.23.0", "build", "-b", "-o",
                              "/bundle/bundle.tar.gz", "/policies"], sys.argv
     sys.exit(subprocess.call([os.environ["TEST_OPA_BINARY"], "build", "-b", "-o",
                               str(pathlib.Path(bundle_dir, "bundle.tar.gz")), policies]))
@@ -182,7 +182,7 @@ pathlib.Path(bundle_dir, "bundle.tar.gz").write_bytes(pathlib.Path(os.environ["T
             decision = subprocess.check_output(
                 [self.docker, "run", "--rm", "--user", "10000:10000", "--read-only",
                  "--volume", f"{bundle_file}:/bundle.tar.gz:ro",
-                 "openpolicyagent/opa:0.68.0", "eval", "-b", "/bundle.tar.gz",
+                 "openpolicyagent/opa:1.23.0", "eval", "-b", "/bundle.tar.gz",
                  "--format", "raw", "data.authz.allow"],
                 text=True,
             )

@@ -370,14 +370,62 @@ rejected work returns a failure result, while unexpected submission failures pro
 Failures after asynchronous work starts are logged by the configured uncaught-exception handler;
 previously committed batches remain updated.
 
+### OPA version
+
+The OPA sidecar image, bundle-build tooling, CI policy linting, and Testcontainers-backed integration tests
+are all pinned to `openpolicyagent/opa:1.23.0` (`deployment/helm/laa-data-user-api/values.yaml`,
+`.github/workflows/linter-check.yml`, `.github/workflows/reusable-helm-deploy.yml`,
+`.github/scripts/test_opa_deploy.py`, `ProfileTrialDatabaseIntegrationTest`). This is required for OPA's
+Compile API data-filtering extensions (`POST /v1/compile/filters/include`, used for row-level UCAST/SQL
+filtering), which were only ported into open-source OPA from v1.9.0 onward and do not exist in the
+previously pinned 0.68.0 release. The existing Rego policies under `opa/policies` already use the
+`future.keywords` style supported unchanged by OPA 1.x, so no policy syntax changes were required.
+
+### OPA decision logs
+
+The sidecar emits a decision log to its own stdout (as structured JSON, consistent with `--log-format=json`)
+for every policy query it serves, controlled by the `--set=decision_logs.console=...` sidecar arg (Helm
+value `opa.decisionLogs.consoleEnabled`, default `true`). No remote decision log service is configured;
+logs stay in the pod's own log stream alongside the application container's. Disabling the value removes the
+flag's effect by setting it to `false`, turning decision logging off entirely without changing the bundle
+or any other sidecar behaviour.
+
+Before a decision is logged, OPA queries `data.system.log.mask` (`opa/policies/system/log.rego`) and applies
+any returned JSON Patch-style operations to the event. This policy redacts the `entra_oid` identifiers sent in
+the lifecycle trial's `actor`/`target` facts (`opa/policies/authz/lifecycle.rego`), replacing each with
+`"**REDACTED**"` rather than removing it, so a log reader can see masking occurred without exposing the
+underlying Entra object identifier. The event's `masked` array lists the JSON pointer paths that were
+redacted. Other policies in this bundle do not send `entra_oid`, so the mask is a no-op for them; new
+policies that introduce further identifier-like or otherwise sensitive fields should extend
+`system.log.mask` rather than relying on callers to withhold them. `opa/tests/system/log_test.rego` covers
+the masking rule directly, independent of any specific policy's input shape.
+
+The bundle's `.manifest` declares `roots: ["authz", "filters", "system"]`; `system` must remain listed for
+`opa build` to accept `opa/policies/system/log.rego` (OPA rejects any module whose package falls outside
+the declared roots).
+
+Each OPA decision log entry also carries the application's own request correlation ID, so a decision can be
+joined back to the exact application log lines that produced it. `CorrelationIdFilter` assigns a
+`correlationId` to every inbound request (reusing an incoming `X-Correlation-ID` header when present, or
+generating a UUID) and stores it in MDC/the Logstash-encoded application logs. `OpaRestClientConfiguration`
+reads that same MDC value and attaches it as an `X-Correlation-ID` header on every outgoing OPA request, and
+the sidecar is configured with `--set=decision_logs.request_context.http.headers[0]={{ .Values.opa.decisionLogs.correlationIdHeader }}`
+(Helm value `opa.decisionLogs.correlationIdHeader`, default `X-Correlation-ID`) so OPA copies that header's
+value into each decision log event under `request_context.http.headers["X-Correlation-ID"]`. No Rego policy
+input or masking change was needed for this, since OPA's `request_context.http.headers` config captures the
+header independently of what a policy's `input` contains.
+
 ### OPA lifecycle trial
 
 Deactivate and reactivate commands additionally send the actor's role and permission context and the target's
 account, firm, and deactivation facts to the OPA sidecar. OPA applies the same-firm, self-target, external-user,
-and reactivation-hierarchy rules in `opa/policies/authz/lifecycle.rego`. The existing Java RBAC checks remain
-in place during this trial; OPA is an additional enforcing gate, and an unavailable or malformed OPA response
-fails closed with HTTP 503. Only a JSON boolean `result` is accepted; strings, numbers, nulls, and
-other result types are rejected rather than coerced into authorization decisions.
+and reactivation-hierarchy rules in `opa/policies/authz/lifecycle.rego`. OPA returns a structured decision
+from `/v1/data/authz/decision` containing `allow` and a typed `reason`. OPA decision logs include the
+reason; the application logs denied policy decisions with `reasonCode`, while clients receive a generic
+denial. Invalid, inconsistent or unknown decisions fail closed with HTTP 503.
+When both engines are enabled, a Java denial can stop the request before OPA is called.
+Deploy the updated OPA policy before the application: the policy retains the old boolean endpoint,
+whereas the updated application requires the new structured decision endpoint.
 
 Enforcement can be controlled independently with `APP_AUTHORIZATION_OPA_ENABLED` and
 `APP_AUTHORIZATION_LEGACY_POLICIES_ENABLED` (or the matching `authorization.opaEnabled` and
@@ -391,9 +439,9 @@ remain active whichever policy engine is enabled.
 Disabling OPA also omits the sidecar, bundle ConfigMap, bundle annotation, and OPA volumes, so Java-only
 deployments do not require a policy bundle. The GitHub Environment variable takes precedence over the Helm
 values. Older release charts without `authorization.opaEnabled` can only be deployed with OPA disabled.
-When enabled, the deployment workflow builds a bundle from the checked-out policies and passes it to Helm;
-the bundle's SHA-256 identifies its immutable ConfigMap. When disabled, it skips bundle creation and
-bundle-specific Helm arguments.
+When enabled, the deployment workflow builds the policy bundle from the selected policy ref and passes it
+directly to Helm. Helm stores the content-addressed bundle in an immutable ConfigMap. When disabled, the
+workflow skips bundle creation and bundle-specific Helm arguments.
 When enabled, OPA's readiness probe checks `/health?bundles=true` on a separate diagnostic listener
 on port 8182. The pod is not Ready if OPA is unresponsive or its bundle is not ready; the policy API
 remains bound to loopback on port 8181.
@@ -405,11 +453,193 @@ opa run --server --addr=127.0.0.1:8181 opa/policies
 ```
 
 The `OPA_URL` environment variable can override the default `http://localhost:8181`. Policy tests run with
-`opa test opa/policies opa/tests -v`. Deployments build and publish the policy bundle to
-an environment-, image-version-, and content-addressed S3 key. The deploy workflow passes that exact reference
-and bundle to Helm; Helm stores each bundle in a versioned immutable ConfigMap, and the OPA sidecar loads it
-from a shared local volume. This keeps policy data aligned with the deployed image and allows Helm rollback to
-restore the matching bundle.
+`opa test opa/policies opa/tests -v`. The workflow builds the bundle from the checked-out policy ref and
+passes it to Helm without publishing to S3. The OPA sidecar loads the bundle from a shared local volume.
+This keeps policy data aligned with the deployed image and allows Helm rollback to restore the matching bundle.
+
+### OPA set-active-profile trial
+
+`PATCH /users/{userEntraObjectId}/active-profile` additionally sends the actor's user type and active
+external-profile status, and the target profile's existence, ownership, visibility, and type, to the OPA
+sidecar. OPA applies the self-service, ownership, visibility, and external-profile rules in
+`opa/policies/authz/set_active_profile.rego`, queried at `/v1/data/authz/set_active_profile/allow`. As with
+the lifecycle trial, the existing Java RBAC policy (`SetActiveProfilePolicy`) remains in place; OPA
+(`OpaSetActiveProfilePolicy`) is an additional enforcing gate governed by the same
+`APP_AUTHORIZATION_OPA_ENABLED`/`APP_AUTHORIZATION_LEGACY_POLICIES_ENABLED` flags described above. Both the
+pre-handler check and the post-lock recheck performed after acquiring pessimistic write locks in
+`SetActiveProfileService` run both engines when enabled, so a TOCTOU race cannot bypass either policy. Only a
+JSON boolean `result` is accepted; an unavailable or malformed OPA response fails closed with HTTP 503.
+
+### OPA app-catalogue permission trial
+
+The app-catalogue queries (`GetAppsQuery`, `GetAppByIdQuery`, `GetAppRolesByAppQuery`, `GetAppRoleByIdQuery`,
+`GetRoleAssignmentRestrictionsQuery`) require only the flat `VIEW_LAA_APP_METADATA` permission, with no
+attribute-based rules. `OpaViewLaaAppMetadataPolicy` migrates this check to OPA by reusing the same
+`role_permission.rego` table and `/v1/data/authz/permissions/caller_permissions` endpoint that backs
+`/current-user/permissions`: it sends the actor's `authzRole`-flagged role names and grants access when the
+returned permission set contains `VIEW_LAA_APP_METADATA`. No new Rego policy was introduced. As with the other
+trials, the existing Java RBAC permission check remains in place as an additional, unconditional gate; OPA is
+an additive enforcing gate governed by the same `APP_AUTHORIZATION_OPA_ENABLED`/
+`APP_AUTHORIZATION_LEGACY_POLICIES_ENABLED` flags. An unavailable or malformed OPA response fails closed
+with HTTP 503.
+
+### OPA UCAST row filtering for user search
+
+`GET /api/v1/queries/users` (`SearchUsersQuery`) uses OPA's Compile API when OPA is enabled to decide, row-by-row, which
+`EntraUser` records the actor may see, replacing the previous hand-written JPQL firm/user-type visibility
+branches. `UserSearchVisibilityResolver` sends the actor's internal/external type, firm, and
+`canViewInternalUsers`/`canViewExternalUsers` permission facts to
+`POST /v1/compile/filters/user_search_include` (`opa/policies/filters/user_search.rego`) with
+`Accept: application/vnd.opa.ucast.all+json`. OPA replies with one of three outcomes, modelled by
+`UserSearchVisibilityFilter`: `AllowAll` (no filter needed), `DenyAll` (the query is never executed; the
+handler returns an empty page), or `Conditional` (a UCAST query fragment that must be applied as a filter).
+`UcastPredicateTranslator` is a generic, field-scoped translator from UCAST (`and`/`or`/`not` compounds and
+`eq`/`ne`/`in`/`nin`/`lt`/`lte`/`gt`/`gte`/`contains`/`startswith`/`endswith` field operators) into JPA
+Criteria `Predicate`s; it fails closed if OPA returns a field name or operator the caller has not explicitly
+bound. `UserSearchSpecificationMapper` binds the fields this policy can emit (`row.user_type`,
+`row.firm_id`, `row.multi_firm_user` and `row.active_profile`) to the corresponding JPA paths, coercing UCAST's
+string scalars into the target Java types (enum, `UUID`), and combines the resulting visibility
+predicate with the existing free-text, firm, user-type, status, and app-role search filters in a single
+`Specification<EntraUser>`, preserving `SELECT DISTINCT`/`COUNT(DISTINCT)` semantics via `query.distinct(true)`.
+Internal actors with `VIEW_INTERNAL_USER` see internal users, and those with `VIEW_EXTERNAL_USER`
+see external users across all firms. External actors with `VIEW_EXTERNAL_USER` see external users,
+only when they have an external profile in the actor's current firm. For multi-firm users, that
+profile must be active; an inactive profile in the actor's firm does not grant visibility.
+An external actor without a current firm sees no users. Accounts cannot have both internal and external
+profiles. Deploy the application with the new field bindings before the updated OPA policy; the older
+policy does not enforce the active-profile restriction during the rollout.
+Profile-less `EntraUser` rows (no `UserProfile` at all) are never returned by this search: the
+specification unconditionally requires a joined `UserProfile` row, independent of the visibility
+filter (including `AllowAll`), since `UserProfileSummaryView` has no profile to describe for them.
+`multi_firm_users_filter=true` restricts results to `EntraUser`s flagged `multiFirmUser`.
+`firm_admin_filter=true` restricts results to users whose active profile holds an `AppRole` with
+`authzRole=true` and name `FIRM_USER_MANAGER` (`AuthzRole.FIRM_USER_MANAGER`), checked via an `EXISTS`
+subquery to avoid row duplication from the many-to-many `appRoles` join. Both filters combine with
+every other search predicate and the visibility filter using AND.
+When `APP_AUTHORIZATION_OPA_ENABLED=false` (or Helm `authorization.opaEnabled: false`), the
+`UserSearchJavaVisibilityPolicy` builds equivalent row filters in Java, so user search continues to work
+without an OPA sidecar. The same row visibility rules apply in either mode.
+`EntraUserQueryRepository` now exposes `findAll(Specification<EntraUser>, Pageable)` rather than the removed
+JPQL `searchUsers` queries. `CanSearchUsersPolicy`'s own RBAC check (whether the actor may call this endpoint
+at all) is unchanged by this work; only the row-level visibility filtering it previously expressed in JPQL has
+moved to OPA.
+
+### Current caller permissions
+
+`GET /current-user/permissions` resolves UI permissions from a validated JWT's `roles` claim,
+for example `"roles": ["Global Admin", "External User Manager"]`. The caller must have the
+`user_data.read` or `user_data.admin` OAuth scope. This self-call accepts no target user or roles
+from request parameters. A dedicated stateless security chain uses the configured JWT decoder
+without the database-backed actor converter; other endpoints keep their existing authentication.
+Unlike actor-based queries, this JWT-only self-call delegates directly to a read-side service:
+scope validation protects the entry point, and OPA owns permission resolution. The service suspends
+transactions while calling OPA rather than opening a read-only database transaction.
+
+The API posts `{"input":{"roles":[...]}}` to OPA at
+`/v1/data/authz/permissions/caller_permissions`. `opa/policies/authz/role_permission.rego` owns
+the application/role-to-permission mapping. Role names are exact, case-sensitive display names,
+as issued in the trusted JWT; the supplied names are unique across the mapped applications.
+Duplicate roles and permissions are deduplicated. Unknown roles grant nothing; recognised roles
+still contribute their permissions. Missing, malformed, empty, or entirely unknown roles deny access.
+The mapping is explicit: an administrator does not inherit permissions absent from its listed grants.
+
+OPA returns `{"result":{"allow":true,"permissions":["EDIT_EXTERNAL_USER","VIEW_EXTERNAL_USER"]}}`
+on success, or `{"result":{"allow":false,"permissions":[]}}` on denial. The API returns
+HTTP 200 with `{"permissions":[...]}` (sorted and deduplicated), a generic 403 on denial,
+401 for a missing or invalid JWT, or 503 for an OPA outage or malformed/inconsistent decision.
+The response contains at most 100 distinct permissions; an OPA decision exceeding that limit
+fails closed with 503. The policy tests guard the mapping against exceeding this limit.
+No database lookup, database transaction, or database fallback is used by this flow.
+This endpoint always requires OPA, independently of the lifecycle trial feature flags; deployments
+without an available OPA sidecar/bundle cannot resolve permissions and receive 503.
+
+The response uses `Cache-Control: no-store` to prevent HTTP cache storage. The UI can explicitly
+save the result alongside its session identifier and refresh it on re-login; the API does not
+create a session. Session caching can show stale controls after role changes or a bundle deployment.
+These permissions are UI hints, not an authorisation credential: backend query/command checks remain
+authoritative, and the UI must handle 403 responses gracefully. JWT roles themselves remain unchanged
+until a new token is issued, even if server-side role assignments change.
+
+Run policy checks with `opa test opa/policies opa/tests -v`.
+
+### OPA profile and role-management trial
+
+The following additional endpoints use the independently controlled Java and OPA engines:
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/api/v1/queries/user-profiles` | Filter and paginate visible profiles |
+| GET | `/api/v1/queries/user-profiles/{userProfileId}` | Read a visible profile, including roles and offices |
+| GET | `/api/v1/queries/user-profiles/{userProfileId}/assignable-roles` | List the full relevant role set per app, flagging roles already held (`assigned=true`) vs. additionally grantable (`assigned=false`) |
+| POST | `/api/v1/commands/user-profiles/assign-app-roles` | Add roles without removing existing roles |
+| POST | `/api/v1/commands/user-profiles/update-app-roles` | Replace roles for explicitly listed applications |
+
+Queries require `user_data.read` or `user_data.admin`; commands require `user_data.admin`.
+These actor-based endpoints retain database-backed authentication. A shared, read-only facts loader
+materialises trusted actor/target profiles, the role catalogue, role permissions and `role_assignment`
+restrictions in a short transaction. The resolver then calls `/v1/data/authz/trial` without a database
+transaction. The pure entry-point policy authorises this decision and the interceptor binds its immutable
+plan into the message; caller-supplied plans are never trusted.
+
+`opa/policies/authz/profile_trial.rego` uses the bundle's `role_permission.rego` mapping, not database
+permission grants. Java still evaluates the database mapping for comparison and fallback. With both
+engines enabled, both must allow and their filters are intersected, never unioned. OPA-only mode enforces
+OPA while still comparing Java; Java-only mode makes no OPA call. Both flags off falls back to Java.
+An OPA outage or malformed decision fails closed with 503 whenever OPA is enabled, without Java fallback.
+This does not replace Java authorisation on unrelated endpoints or alter the JWT-only permissions endpoint.
+
+Internal callers need the relevant internal/external view permission. External callers are restricted to
+external profiles in their own firm and need `VIEW_EXTERNAL_USER`. Database predicates apply these
+constraints **before** pagination and combine client filters with AND. Page selection and batched detail
+hydration share a short repeatable-read transaction. Search supports name/email, firm name/ID, user type,
+SiLAS status, Entra application client ID (`app_id`), SiLAS role ID (`app_role_id`), office account code
+(`office_id`), and the multi-firm/firm-admin toggles. Pages contain at most 100 results.
+The firm-admin toggle tests for an authorisation role independently of application and role filters.
+Profile search and non-paginated profile summaries return the SiLAS profile status; search uses the same
+status for filtering.
+`sort_by` accepts `id`, `createdDate`, `userType`, `fullName`, `firmName`, `email` or `silasStatus` with optional
+`,asc`/`,desc`, and may be repeated. `fullName` orders by first name then last name; firm and user joins are
+always `LEFT` so firm-less internal profiles are never excluded when sorting. `userType` does not sort
+alphabetically: it ranks by business priority ascending as external single-firm, external multi-firm, then
+internal (reverse the order with `,desc`), built as a single `ORDER BY` inside the query specification so it
+composes with the other sort keys and the required `id` tie-break.
+Missing and inaccessible target profiles return the same generic 403. The final detail read discards
+previously managed entities before checking the target's firm and type, including when Open EntityManager
+in View is enabled.
+
+Assignment requires `ASSIGN_INTERNAL_USER_ROLES` or `ASSIGN_EXTERNAL_USER_ROLES` for actual additions.
+Actual removals require the corresponding REMOVE permission. Enabled applications, user/firm-type
+compatibility and permitted assigning authorisation roles constrain additions and assignable-role results.
+Empty compatibility/assignment restrictions mean unrestricted. Removal does not require the removed
+role to remain assignable. Unknown/mismatched role/application identifiers deny access.
+Updates preserve unmentioned applications; an empty role list clears a listed application. Repeated
+application entries are invalid. No-op requests require no change permission and do not enqueue messages.
+Update responses contain the requested final roles only, not roles from unmentioned applications.
+
+After authorisation, the command acquires deterministic profile locks and catalogue read locks, reloads
+trusted facts and requires the snapshot to match. A short serialisable transaction commits the role changes.
+Changed facts or concurrent serialisation conflicts return a generic 409; clients should refresh before retrying.
+No database lock is held during an OPA or SQS call. The catalogue lock is intentionally coarse for this trial;
+measure contention before broad rollout.
+
+Only changes to legacy-synchronised responsibilities create CCMS messages, including an empty responsibility
+list when the final role is removed. Existing application-to-SQS configuration and retry behaviour are reused.
+Notifications are sent only after the role-change transaction commits, so a failed SQS send does not roll back
+the role update. HTTP 200 confirms the local role commit and immediate notification attempt, not downstream
+processing. A failed send sets the profile sync flag unsuccessful; the existing scheduled profile sync
+can retry applications that still have legacy-synchronised roles. There is no durable outbox: a failed
+notification after removal of the final legacy-synchronised role is not automatically retried.
+Concurrent changes can deliver notifications out of commit order, and a later successful change can
+mark the profile synchronised despite an earlier failed notification for another application. CCMS can
+therefore retain or regain revoked responsibilities; this trial requires operational reconciliation
+until durable, ordered per-application delivery is implemented.
+
+`opa_trial_decision` structured events include operation, actor/target identifiers, typed reason, both
+engines' results/filters, mismatch indicator and evaluation duration. Denials and mismatches are WARN.
+Database-backed tests exercise real OPA/Java parity, protected transitions, rollback, and transaction-free
+remote calls; Rego tests cover policy decisions. These are not deployment evidence:
+measure zero discrepancies, at most 500 ms added end-to-end latency and a healthy zero-downtime policy
+rollout within ten minutes in a deployment-equivalent environment.
 
 ### Using existing permissions and policies
 

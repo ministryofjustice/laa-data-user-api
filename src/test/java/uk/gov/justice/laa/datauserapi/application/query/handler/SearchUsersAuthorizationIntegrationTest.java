@@ -18,7 +18,7 @@ import uk.gov.justice.laa.datauserapi.application.query.service.UserSearchAuthor
 import uk.gov.justice.laa.datauserapi.application.query.service.UserSearchService;
 import uk.gov.justice.laa.datauserapi.contracts.domain.UserType;
 import uk.gov.justice.laa.datauserapi.contracts.dto.UserSearchCriteria;
-import uk.gov.justice.laa.datauserapi.contracts.response.UserAccountSummaryPage;
+import uk.gov.justice.laa.datauserapi.contracts.response.UserProfileQueryPage;
 import uk.gov.justice.laa.datauserapi.dto.AuthenticatedAppRole;
 import uk.gov.justice.laa.datauserapi.dto.AuthenticatedEntraUser;
 import uk.gov.justice.laa.datauserapi.dto.AuthenticatedUserProfile;
@@ -94,7 +94,7 @@ public class SearchUsersAuthorizationIntegrationTest {
     @Test
     void actorWithActiveProfileButNoPermissionsDoesntReachService() {
 
-        UserAccountSummaryPage expected = mock(UserAccountSummaryPage.class);
+        UserProfileQueryPage expected = mock(UserProfileQueryPage.class);
 
         AuthenticatedEntraUser actor =
                 external(UUID.randomUUID(), UUID.randomUUID());
@@ -112,7 +112,7 @@ public class SearchUsersAuthorizationIntegrationTest {
     @Test
     void actorWithActiveProfileAndPermissionsReachesService() {
 
-        UserAccountSummaryPage expected = mock(UserAccountSummaryPage.class);
+        UserProfileQueryPage expected = mock(UserProfileQueryPage.class);
 
         AuthenticatedEntraUser actor =
                 external(UUID.randomUUID(), UUID.randomUUID(), Permission.VIEW_EXTERNAL_USER);

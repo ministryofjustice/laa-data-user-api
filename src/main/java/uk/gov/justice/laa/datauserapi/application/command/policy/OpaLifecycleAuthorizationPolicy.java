@@ -16,7 +16,6 @@ import uk.gov.justice.laa.datauserapi.security.rbac.ActorPermissions;
 import uk.gov.justice.laa.datauserapi.security.rbac.AuthorizationPolicyFeature;
 import uk.gov.justice.laa.datauserapi.security.rbac.AuthorizationPolicy;
 import uk.gov.justice.laa.datauserapi.security.rbac.PolicyDecision;
-import uk.gov.justice.laa.datauserapi.security.rbac.PolicyDenialReason;
 import uk.gov.justice.laa.datauserapi.security.rbac.OpaReplacement;
 import uk.gov.justice.laa.datauserapi.security.rbac.TargetsUser;
 
@@ -69,9 +68,10 @@ public class OpaLifecycleAuthorizationPolicy implements AuthorizationPolicy<Targ
                         target.active(),
                         target.deactivationType().map(Enum::name).orElse(null)));
 
-        return opaAuthorizationClient.isAllowed(input)
+        var decision = opaAuthorizationClient.lifecycleDecision(input);
+        return decision.allow()
                 ? PolicyDecision.allow()
-                : PolicyDecision.deny(PolicyDenialReason.POLICY_DENIED);
+                : PolicyDecision.deny(decision.reason().denialReason());
     }
 
     private static String actionFor(TargetsUser command) {

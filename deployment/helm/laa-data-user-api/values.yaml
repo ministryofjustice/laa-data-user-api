@@ -4,9 +4,14 @@ serviceAccountName: ""
 opa:
   url: "http://localhost:8181"
   bucketSecretName: ""
-  image: "openpolicyagent/opa:0.68.0"
+  image: "openpolicyagent/opa:1.23.0"
   bundleRef: ""
   bundleData: ""
+  decisionLogs:
+    consoleEnabled: true
+    # HTTP header OPA copies into each decision log entry (request_context.http.headers), so
+    # decision logs can be joined with the matching application log line via its correlation ID.
+    correlationIdHeader: "X-Correlation-ID"
   resources:
     requests:
       memory: "100Mi"

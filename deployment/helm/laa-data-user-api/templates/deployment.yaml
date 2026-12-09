@@ -157,6 +157,8 @@ spec:
             - --bundle
             - /bundle/bundle.tar.gz
             - --log-format=json
+            - --set=decision_logs.console={{ .Values.opa.decisionLogs.consoleEnabled }}
+            - --set=decision_logs.request_context.http.headers[0]={{ .Values.opa.decisionLogs.correlationIdHeader }}
           ports:
             - name: opa-diagnostics
               containerPort: 8182

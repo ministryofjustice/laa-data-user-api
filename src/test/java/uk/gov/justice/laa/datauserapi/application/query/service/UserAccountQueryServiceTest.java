@@ -7,7 +7,9 @@ import org.mockito.Mock;
 import org.mockito.Spy;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.modelmapper.ModelMapper;
+import org.springframework.data.jpa.domain.Specification;
 import uk.gov.justice.laa.datauserapi.application.query.mapper.UserAccountQueryMapper;
+import uk.gov.justice.laa.datauserapi.application.query.mapper.UserSearchSpecificationMapper;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.PageRequest;
@@ -20,6 +22,7 @@ import uk.gov.justice.laa.datauserapi.application.query.shared.repository.UserAc
 import uk.gov.justice.laa.datauserapi.dto.EntraUserDto;
 import uk.gov.justice.laa.datauserapi.entity.EntraUser;
 import uk.gov.justice.laa.datauserapi.exception.UserNotFoundException;
+import uk.gov.justice.laa.datauserapi.security.opa.usersearch.UserSearchVisibilityFilter;
 
 import java.util.List;
 import java.util.Optional;
@@ -28,6 +31,7 @@ import java.util.UUID;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.mockito.Mockito.mock;
 
@@ -40,6 +44,12 @@ class UserAccountQueryServiceTest {
 
     @Mock
     private EntraUserQueryRepository userRepository;
+
+    @Mock
+    private UserSearchVisibilityResolver visibilityResolver;
+
+    @Mock
+    private UserSearchSpecificationMapper specificationMapper;
 
     private final ModelMapper modelMapper = mock(ModelMapper.class);
 
@@ -167,6 +177,8 @@ class UserAccountQueryServiceTest {
         Pageable pageable = PageRequest.of(0, 20);
 
         UserSearchCriteria criteria = mock(UserSearchCriteria.class);
+        Specification<EntraUser> specification = mock(Specification.class);
+        UserSearchVisibilityFilter visibility = new UserSearchVisibilityFilter.AllowAll();
 
         EntraUser user = EntraUser.builder().build();
         EntraUserDto dto = new EntraUserDto();
@@ -174,7 +186,9 @@ class UserAccountQueryServiceTest {
         Page<EntraUser> users =
                 new PageImpl<>(List.of(user));
 
-        when(userRepository.searchUsers(criteria, pageable))
+        when(visibilityResolver.resolve(criteria)).thenReturn(visibility);
+        when(specificationMapper.specification(criteria, visibility)).thenReturn(specification);
+        when(userRepository.findAll(specification, pageable))
                 .thenReturn(users);
 
         when(modelMapper.map(user, EntraUserDto.class))
@@ -185,5 +199,18 @@ class UserAccountQueryServiceTest {
 
         assertThat(result.getContent())
                 .containsExactly(dto);
+    }
+
+    @Test
+    void shouldReturnEmptyPageWithoutQueryingWhenVisibilityDeniesAllRows() {
+        Pageable pageable = PageRequest.of(0, 20);
+        UserSearchCriteria criteria = mock(UserSearchCriteria.class);
+
+        when(visibilityResolver.resolve(criteria)).thenReturn(new UserSearchVisibilityFilter.DenyAll());
+
+        Page<EntraUserDto> result = service.searchUsers(criteria, pageable);
+
+        assertThat(result.getContent()).isEmpty();
+        verifyNoInteractions(userRepository);
     }
 }

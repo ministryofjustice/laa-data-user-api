@@ -2,6 +2,7 @@ package uk.gov.justice.laa.datauserapi.application.query.handler;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.reset;
 import static org.mockito.Mockito.verify;
@@ -9,6 +10,7 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 
@@ -25,6 +27,7 @@ import org.springframework.test.context.junit.jupiter.SpringJUnitConfig;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.EnableTransactionManagement;
 
+import uk.gov.justice.laa.datauserapi.application.query.policy.OpaViewLaaAppMetadataPolicy;
 import uk.gov.justice.laa.datauserapi.application.query.queryappcatalogue.GetAppByIdQuery;
 import uk.gov.justice.laa.datauserapi.application.query.queryappcatalogue.GetAppRoleByIdQuery;
 import uk.gov.justice.laa.datauserapi.application.query.queryappcatalogue.GetAppRolesByAppQuery;
@@ -38,11 +41,13 @@ import uk.gov.justice.laa.datauserapi.dto.AuthenticatedAppRole;
 import uk.gov.justice.laa.datauserapi.dto.AuthenticatedEntraUser;
 import uk.gov.justice.laa.datauserapi.dto.AuthenticatedUserProfile;
 import uk.gov.justice.laa.datauserapi.model.Permission;
+import uk.gov.justice.laa.datauserapi.security.opa.OpaAuthorizationClient;
 import uk.gov.justice.laa.datauserapi.security.rbac.RbacMethodSecurityConfig;
 
 /**
  * Proves every catalogue query requires {@code VIEW_LAA_APP_METADATA} through the real Spring proxies: the services
- * are mocks, so removing the requirement from a query would let the denied cases reach them.
+ * are mocks, so removing the requirement from a query would let the denied cases reach them. OPA is stubbed to allow
+ * so the legacy permission check and {@link OpaViewLaaAppMetadataPolicy} are both exercised.
  */
 @SpringJUnitConfig(AppCatalogueAuthorizationIntegrationTest.TestConfig.class)
 class AppCatalogueAuthorizationIntegrationTest {
@@ -52,8 +57,9 @@ class AppCatalogueAuthorizationIntegrationTest {
     @Configuration
     @EnableMethodSecurity(proxyTargetClass = true)
     @EnableTransactionManagement(proxyTargetClass = true)
-    @Import({RbacMethodSecurityConfig.class, GetAppsHandler.class, GetAppByIdHandler.class,
-        GetAppRolesByAppHandler.class, GetAppRoleByIdHandler.class, GetRoleAssignmentRestrictionsHandler.class})
+    @Import({RbacMethodSecurityConfig.class, OpaViewLaaAppMetadataPolicy.class, GetAppsHandler.class,
+        GetAppByIdHandler.class, GetAppRolesByAppHandler.class, GetAppRoleByIdHandler.class,
+        GetRoleAssignmentRestrictionsHandler.class})
     static class TestConfig {
         @Bean
         PlatformTransactionManager transactionManager() {
@@ -68,6 +74,14 @@ class AppCatalogueAuthorizationIntegrationTest {
         @Bean
         RoleAssignmentRestrictionQueryService roleAssignmentRestrictionQueryService() {
             return mock(RoleAssignmentRestrictionQueryService.class);
+        }
+
+        @Bean
+        OpaAuthorizationClient opaAuthorizationClient() {
+            OpaAuthorizationClient client = mock(OpaAuthorizationClient.class);
+            when(client.callerPermissions(anyList()))
+                    .thenReturn(Optional.of(List.of(Permission.VIEW_LAA_APP_METADATA.name())));
+            return client;
         }
     }
 
@@ -85,10 +99,15 @@ class AppCatalogueAuthorizationIntegrationTest {
     private AppCatalogueQueryService service;
     @Autowired
     private RoleAssignmentRestrictionQueryService restrictionService;
+    @Autowired
+    private OpaAuthorizationClient opaAuthorizationClient;
 
     @BeforeEach
     void setUp() {
         reset(service, restrictionService);
+        reset(opaAuthorizationClient);
+        when(opaAuthorizationClient.callerPermissions(anyList()))
+                .thenReturn(Optional.of(List.of(Permission.VIEW_LAA_APP_METADATA.name())));
     }
 
     @Test
@@ -97,6 +116,15 @@ class AppCatalogueAuthorizationIntegrationTest {
         when(service.getApps()).thenReturn(apps);
 
         assertThat(appsHandler.handle(new GetAppsQuery(), actor(Permission.VIEW_LAA_APP_METADATA))).isSameAs(apps);
+    }
+
+    @Test
+    void actorDeniedByOpaDespiteHoldingTheLegacyPermissionIsDenied() {
+        when(opaAuthorizationClient.callerPermissions(anyList())).thenReturn(Optional.of(List.of()));
+
+        assertDenied(() -> appsHandler.handle(new GetAppsQuery(), actor(Permission.VIEW_LAA_APP_METADATA)));
+
+        verifyNoInteractions(service, restrictionService);
     }
 
     @Test

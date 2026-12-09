@@ -1,94 +1,80 @@
 package uk.gov.justice.laa.datauserapi.application.command.service;
 
-import static net.logstash.logback.argument.StructuredArguments.kv;
-
-import jakarta.persistence.EntityManager;
-import jakarta.persistence.LockModeType;
-import lombok.extern.slf4j.Slf4j;
 import org.springframework.security.authorization.AuthorizationDeniedException;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 import uk.gov.justice.laa.datauserapi.application.command.dto.SetActiveProfileContext;
+import uk.gov.justice.laa.datauserapi.application.command.dto.SetActiveProfileFacts;
+import uk.gov.justice.laa.datauserapi.application.command.policy.OpaSetActiveProfilePolicy;
 import uk.gov.justice.laa.datauserapi.application.command.policy.SetActiveProfilePolicy;
-import uk.gov.justice.laa.datauserapi.application.command.shared.repository.EntraUserCommandRepository;
-import uk.gov.justice.laa.datauserapi.application.command.shared.repository.UserProfileCommandRepository;
 import uk.gov.justice.laa.datauserapi.application.command.userprofile.SetActiveProfileCommand;
 import uk.gov.justice.laa.datauserapi.contracts.response.CommandResult;
-import uk.gov.justice.laa.datauserapi.contracts.domain.UserType;
 import uk.gov.justice.laa.datauserapi.dto.AuthenticatedEntraUser;
-import uk.gov.justice.laa.datauserapi.entity.EntraUser;
-import uk.gov.justice.laa.datauserapi.entity.UserProfile;
-import uk.gov.justice.laa.datauserapi.exception.UserNotFoundException;
-import uk.gov.justice.laa.datauserapi.exception.UserProfileNotFoundException;
-import uk.gov.justice.laa.datauserapi.security.rbac.PolicyDecision;
+import uk.gov.justice.laa.datauserapi.security.opa.trial.ProfileTrialConfiguration;
 import uk.gov.justice.laa.datauserapi.security.rbac.PolicyAuthorizationDenial;
+import uk.gov.justice.laa.datauserapi.security.rbac.PolicyDecision;
 
-import java.util.List;
-
-@Slf4j
+/**
+ * Orchestrates the active-profile switch across three phases that each run with their own,
+ * separately-scoped transaction so that the authorization recheck (including a possible OPA
+ * network call) never runs while a database transaction or row lock is held:
+ * <ol>
+ *   <li>{@link SetActiveProfileFactsLoader} reads the current facts without locking anything;</li>
+ *   <li>both engines are rechecked against those facts with no transaction open at all;</li>
+ *   <li>{@link SetActiveProfileWriteService} re-acquires the row locks, re-reads the same facts,
+ *       and only applies the write if they still match what was authorized.</li>
+ * </ol>
+ */
 @Service
 public class SetActiveProfileService {
 
-    private final EntraUserCommandRepository entraUserCommandRepository;
-    private final UserProfileCommandRepository userProfileCommandRepository;
-    private final EntityManager entityManager;
-    private final SetActiveProfilePolicy policy;
+    private final SetActiveProfileFactsLoader factsLoader;
+    private final SetActiveProfileWriteService writeService;
+    private final SetActiveProfilePolicy legacyPolicy;
+    private final OpaSetActiveProfilePolicy opaPolicy;
+    private final ProfileTrialConfiguration.Engines engines;
 
     public SetActiveProfileService(
-            EntraUserCommandRepository entraUserCommandRepository,
-            UserProfileCommandRepository userProfileCommandRepository,
-            EntityManager entityManager,
-            SetActiveProfilePolicy policy) {
-        this.entraUserCommandRepository = entraUserCommandRepository;
-        this.userProfileCommandRepository = userProfileCommandRepository;
-        this.entityManager = entityManager;
-        this.policy = policy;
+            SetActiveProfileFactsLoader factsLoader,
+            SetActiveProfileWriteService writeService,
+            SetActiveProfilePolicy legacyPolicy,
+            OpaSetActiveProfilePolicy opaPolicy,
+            ProfileTrialConfiguration.Engines engines) {
+        this.factsLoader = factsLoader;
+        this.writeService = writeService;
+        this.legacyPolicy = legacyPolicy;
+        this.opaPolicy = opaPolicy;
+        this.engines = engines;
     }
 
-    @Transactional
     public CommandResult setActiveProfile(SetActiveProfileCommand command, AuthenticatedEntraUser actor) {
-        EntraUser user = entraUserCommandRepository.findByEntraOidForUpdate(command.userEntraObjectId().toString())
-                .orElseThrow(() -> new UserNotFoundException(command.userEntraObjectId()));
-        List<UserProfile> profiles = userProfileCommandRepository.findRefreshProfilesForUpdate(List.of(user.getId()));
-        // The request-scoped persistence context may contain profiles read before the locks were acquired.
-        profiles.forEach(profile -> entityManager.refresh(profile, LockModeType.PESSIMISTIC_WRITE));
-        UserProfile requestedProfile = profiles.stream()
-                .filter(profile -> profile.getId().equals(command.userProfileId())
-                        && profile.getEntraUser().getId().equals(user.getId()))
-                .findFirst()
-                .orElseThrow(() -> new UserProfileNotFoundException(command.userProfileId()));
-
-        SetActiveProfileContext context = new SetActiveProfileContext(
-                true, requestedProfile.getId(), user.getId(), true, requestedProfile.getUserType());
-        boolean activeExternal = profiles.stream().anyMatch(profile -> profile.isActiveProfile()
-                && profile.getUserType() == UserType.EXTERNAL
-                && profile.getEntraUser().getId().equals(user.getId()));
-        PolicyDecision decision = policy.evaluateCurrentState(context, actor, activeExternal);
+        SetActiveProfileFacts facts = factsLoader.load(command);
+        PolicyDecision decision =
+                evaluateEngines(facts.context(), actor, facts.activeExternal(), facts.multiFirmUser());
         if (!decision.granted()) {
             throw new AuthorizationDeniedException("Active profile selection denied",
                     new PolicyAuthorizationDenial(decision.reason()));
         }
+        return writeService.apply(command, actor, facts);
+    }
 
-        boolean changed = false;
-        for (UserProfile profile : profiles) {
-            if (!profile.getEntraUser().getId().equals(user.getId())) {
-                continue;
-            }
-            boolean shouldBeActive = profile.getId().equals(requestedProfile.getId());
-            if (profile.isActiveProfile() != shouldBeActive) {
-                profile.setActiveProfile(shouldBeActive);
-                changed = true;
+    /**
+     * Evaluates the actor's and target profile's attributes against the freshly read state,
+     * mirroring the engine selection used by the entry-point {@code @PolicyGuarded} evaluation: both
+     * engines run when both are enabled, and disabling legacy policies only takes effect while OPA
+     * is enabled.
+     */
+    private PolicyDecision evaluateEngines(SetActiveProfileContext context, AuthenticatedEntraUser actor,
+            boolean activeExternal, boolean multiFirmUser) {
+        boolean legacyEnabled = engines.legacyPoliciesEnabled() || !engines.opaEnabled();
+        if (legacyEnabled) {
+            PolicyDecision legacyDecision =
+                    legacyPolicy.evaluateCurrentState(context, actor, activeExternal, multiFirmUser);
+            if (!legacyDecision.granted()) {
+                return legacyDecision;
             }
         }
-        if (changed) {
-            userProfileCommandRepository.saveAll(profiles);
-        }
-
-        log.info("Set user active profile",
-                kv("userEntraObjectId", command.userEntraObjectId()),
-                kv("userProfileId", command.userProfileId()),
-                kv("actorEntraOid", actor.entraOid()),
-                kv("changed", changed));
-        return CommandResult.success("Active profile set successfully");
+        return engines.opaEnabled()
+                ? opaPolicy.evaluateCurrentState(context, actor, activeExternal, multiFirmUser)
+                : PolicyDecision.allow();
     }
 }

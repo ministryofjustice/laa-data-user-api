@@ -12,7 +12,7 @@ import uk.gov.justice.laa.datauserapi.application.query.handler.GetActiveProfile
 import uk.gov.justice.laa.datauserapi.application.query.handler.GetUserProfilesHandler;
 import uk.gov.justice.laa.datauserapi.contracts.dto.UserSearchCriteria;
 import uk.gov.justice.laa.datauserapi.contracts.dto.PageMetadata;
-import uk.gov.justice.laa.datauserapi.contracts.response.UserAccountSummaryPage;
+import uk.gov.justice.laa.datauserapi.contracts.response.UserProfileQueryPage;
 import uk.gov.justice.laa.datauserapi.contracts.response.UserView;
 import uk.gov.justice.laa.datauserapi.application.query.handler.GetUserAccountHandler;
 import uk.gov.justice.laa.datauserapi.application.query.handler.SearchUsersHandler;
@@ -66,14 +66,14 @@ class UserAccountQueryControllerTest {
 
     @Test
     void searchUsers_whenValidRequest_shouldCallHandler() {
-        var page = new UserAccountSummaryPage(
+        var page = new UserProfileQueryPage(
                 null,
                 new PageMetadata(0, 20, 0, 0));
 
 
         UserSearchCriteria criteria = new UserSearchCriteria(
                 0, 20, null, null, null, null, null, null, null, null,
-                null, null, null, true, false, null, false, false);
+                null, null, null, null, null, true, false, null, false, false);
 
         AuthenticatedEntraUser user = AuthenticatedEntraUser.builder()
                 .entraOid(ACTOR_OID)
@@ -81,7 +81,7 @@ class UserAccountQueryControllerTest {
         when(searchUsersHandler.handle(any(SearchUsersQuery.class), any(AuthenticatedEntraUser.class)))
                 .thenReturn(page);
 
-        ResponseEntity<UserAccountSummaryPage> result =
+        ResponseEntity<UserProfileQueryPage> result =
                 controller.searchUsers(criteria, user);
 
         assertEquals(HttpStatus.OK, result.getStatusCode());
@@ -93,8 +93,8 @@ class UserAccountQueryControllerTest {
         verify(searchUsersHandler).handle(captor.capture(), any(AuthenticatedEntraUser.class));
         assertEquals(criteria, captor.getValue().criteria());
 
-        UserAccountSummaryPage expected =
-                new UserAccountSummaryPage(page.items(), page.page());
+        UserProfileQueryPage expected =
+                new UserProfileQueryPage(page.items(), page.page());
         assertEquals(expected, result.getBody());
 
     }
