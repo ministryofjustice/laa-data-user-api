@@ -923,7 +923,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ProblemDetail'
         '422':
-          description: One or more initial role or office assignments are invalid.
+          description: One or more initial role or office assignments are invalid (user-type, firm-type or office rules).
           content:
             application/problem+json:
               schema:

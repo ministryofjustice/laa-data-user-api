@@ -104,8 +104,11 @@ subsequent active-profile queries return the selected profile.
 multi-firm user without changing the account's active profile. Internal actors need
 `DELEGATE_EXTERNAL_USER_ACCESS_INTERNAL`; external actors need `DELEGATE_EXTERNAL_USER_ACCESS` and
 may create profiles only for their own firm. The endpoint requires `user_data.admin`. Requested roles
-are checked against their user-type, firm-type and role-assignment restrictions, and requested offices
-must belong to the target firm. When roles are supplied, Tech Services is updated first with the
+are checked against their user-type and firm-type restrictions, and requested offices must belong to the
+target firm. Role-assignment restrictions are enforced before the handler runs by
+`CreateUserProfileRoleAssignmentPolicy`, which is pure and uses facts loaded by
+`CreateUserProfileRoleAssignmentPolicyInputResolver`; an actor lacking an eligible assigning role (in an
+enabled app) receives the generic `403`, with the reason only in server logs. When roles are supplied, Tech Services is updated first with the
 consolidated security-group IDs from all existing profiles plus the requested roles (and the configured
 default access group, which the PATCH would otherwise remove); a failed update leaves the local profile
 uncreated. No transaction or database lock spans the Tech Services call: validation is read-only, and

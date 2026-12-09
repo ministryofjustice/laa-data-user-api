@@ -50,7 +50,6 @@ class CreateUserProfileServiceTest {
     private static final UUID USER_ENTRA_OID = UUID.randomUUID();
     private static final UUID FIRM_ID = UUID.randomUUID();
     private static final UUID PROFILE_ID = UUID.randomUUID();
-    private static final UUID ACTOR_ROLE_ID = UUID.randomUUID();
 
     @Mock
     private EntraUserCommandRepository userRepository;
@@ -112,8 +111,6 @@ class CreateUserProfileServiceTest {
         when(profileRepository.findProfilesWithRolesByUserId(USER_ID)).thenReturn(List.of(existingProfile));
         AppRole selectedRole = role(UUID.randomUUID(), "new-group", true, null, null);
         when(appRoleRepository.findAllWithAppsByIdIn(Set.of(selectedRole.getId()))).thenReturn(List.of(selectedRole));
-        when(appRoleRepository.findAssignmentRestrictionsByAssignableRoleIds(Set.of(selectedRole.getId())))
-                .thenReturn(List.of());
         when(officeRepository.findAllById(Set.of())).thenReturn(List.of());
         InOrder order = inOrder(techServicesClient, persistenceService);
         CreateUserProfileCommand command = command(List.of(selectedRole.getId()), false, null);
@@ -130,8 +127,6 @@ class CreateUserProfileServiceTest {
     void propagatesLocalSaveFailureAfterTechServicesSucceeds() {
         AppRole selectedRole = role(UUID.randomUUID(), "new-group", false, null, null);
         when(appRoleRepository.findAllWithAppsByIdIn(Set.of(selectedRole.getId()))).thenReturn(List.of(selectedRole));
-        when(appRoleRepository.findAssignmentRestrictionsByAssignableRoleIds(Set.of(selectedRole.getId())))
-                .thenReturn(List.of());
         when(officeRepository.findAllById(Set.of())).thenReturn(List.of());
         UserProfileCreationConflictException failure = new UserProfileCreationConflictException(
                 UserProfileCreationConflictException.Reason.DUPLICATE_PROFILE);
@@ -147,8 +142,6 @@ class CreateUserProfileServiceTest {
     void doesNotPersistProfileWhenTechServicesRoleUpdateFails() {
         AppRole selectedRole = role(UUID.randomUUID(), "new-group", false, null, null);
         when(appRoleRepository.findAllWithAppsByIdIn(Set.of(selectedRole.getId()))).thenReturn(List.of(selectedRole));
-        when(appRoleRepository.findAssignmentRestrictionsByAssignableRoleIds(Set.of(selectedRole.getId())))
-                .thenReturn(List.of());
         when(officeRepository.findAllById(Set.of())).thenReturn(List.of());
         TechServicesRoleAssignmentException failure = new TechServicesRoleAssignmentException(
                 org.springframework.http.HttpStatus.SERVICE_UNAVAILABLE,
@@ -201,49 +194,6 @@ class CreateUserProfileServiceTest {
                 .isInstanceOfSatisfying(UserProfileAssignmentException.class,
                         ex -> assertThat(ex.reason()).isEqualTo(
                                 UserProfileAssignmentException.Reason.ROLE_FIRM_TYPE_RESTRICTION));
-
-        verifyNoInteractions(techServicesClient);
-    }
-
-    @Test
-    void rejectsRoleWhenActorLacksRequiredAssigningRole() {
-        AppRole selectedRole = role(UUID.randomUUID(), "new-group", false, null, null);
-        AppRole assigningRole = role(ACTOR_ROLE_ID, "actor-group", false, null, null);
-        var restriction = uk.gov.justice.laa.datauserapi.entity.RoleAssignment.builder()
-                .assignableRole(selectedRole)
-                .assigningRole(assigningRole)
-                .build();
-        when(appRoleRepository.findAllWithAppsByIdIn(Set.of(selectedRole.getId()))).thenReturn(List.of(selectedRole));
-        when(appRoleRepository.findAssignmentRestrictionsByAssignableRoleIds(Set.of(selectedRole.getId())))
-                .thenReturn(List.of(restriction));
-
-        assertThatThrownBy(() -> service.create(
-                command(List.of(selectedRole.getId()), null, null), actor(Set.of(UUID.randomUUID()))))
-                .isInstanceOfSatisfying(UserProfileAssignmentException.class,
-                        ex -> assertThat(ex.reason()).isEqualTo(
-                                UserProfileAssignmentException.Reason.ROLE_ASSIGNMENT_RESTRICTION));
-
-        verifyNoInteractions(techServicesClient);
-    }
-
-    @Test
-    void rejectsRoleWhoseOnlyAssigningRoleIsInDisabledApp() {
-        AppRole selectedRole = role(UUID.randomUUID(), "new-group", false, null, null);
-        AppRole assigningRole = role(ACTOR_ROLE_ID, "actor-group", false, null, null);
-        assigningRole.getApp().setEnabled(false);
-        var restriction = uk.gov.justice.laa.datauserapi.entity.RoleAssignment.builder()
-                .assignableRole(selectedRole)
-                .assigningRole(assigningRole)
-                .build();
-        when(appRoleRepository.findAllWithAppsByIdIn(Set.of(selectedRole.getId()))).thenReturn(List.of(selectedRole));
-        when(appRoleRepository.findAssignmentRestrictionsByAssignableRoleIds(Set.of(selectedRole.getId())))
-                .thenReturn(List.of(restriction));
-
-        assertThatThrownBy(() -> service.create(
-                command(List.of(selectedRole.getId()), null, null), actor(Set.of(ACTOR_ROLE_ID))))
-                .isInstanceOfSatisfying(UserProfileAssignmentException.class,
-                        ex -> assertThat(ex.reason()).isEqualTo(
-                                UserProfileAssignmentException.Reason.ROLE_ASSIGNMENT_RESTRICTION));
 
         verifyNoInteractions(techServicesClient);
     }

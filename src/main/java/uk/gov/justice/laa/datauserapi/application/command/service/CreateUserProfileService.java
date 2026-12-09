@@ -14,9 +14,7 @@ import uk.gov.justice.laa.datauserapi.contracts.domain.FirmType;
 import uk.gov.justice.laa.datauserapi.contracts.domain.UserType;
 import uk.gov.justice.laa.datauserapi.contracts.response.CreateUserProfileResult;
 import uk.gov.justice.laa.datauserapi.client.ts.TechServicesClient;
-import uk.gov.justice.laa.datauserapi.dto.AuthenticatedAppRole;
 import uk.gov.justice.laa.datauserapi.dto.AuthenticatedEntraUser;
-import uk.gov.justice.laa.datauserapi.dto.AuthenticatedUserProfile;
 import uk.gov.justice.laa.datauserapi.entity.App;
 import uk.gov.justice.laa.datauserapi.entity.AppRole;
 import uk.gov.justice.laa.datauserapi.entity.EntraUser;
@@ -31,8 +29,6 @@ import uk.gov.justice.laa.datauserapi.exception.UserProfileCreationConflictExcep
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Map;
-import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
@@ -90,7 +86,7 @@ public class CreateUserProfileService {
                     UserProfileCreationConflictException.Reason.DUPLICATE_PROFILE);
         }
 
-        List<AppRole> roles = loadAndValidateRoles(command, actor, firm);
+        List<AppRole> roles = loadAndValidateRoles(command, firm);
         loadAndValidateOffices(command, firm);
 
         if (roles.isEmpty()) {
@@ -117,8 +113,7 @@ public class CreateUserProfileService {
         }
     }
 
-    private List<AppRole> loadAndValidateRoles(
-            CreateUserProfileCommand command, AuthenticatedEntraUser actor, Firm firm) {
+    private List<AppRole> loadAndValidateRoles(CreateUserProfileCommand command, Firm firm) {
         List<UUID> roleIds = command.appRoleIds() == null ? List.of() : command.appRoleIds();
         if (roleIds.isEmpty()) {
             return List.of();
@@ -148,22 +143,6 @@ public class CreateUserProfileService {
             }
         }
 
-        Set<UUID> actorRoleIds = actorRoleIds(actor);
-        // Disabled assigning apps stay in the map as an empty set so the role remains restricted.
-        Map<UUID, Set<UUID>> restrictions = appRoleRepository
-                .findAssignmentRestrictionsByAssignableRoleIds(uniqueRoleIds).stream()
-                .collect(Collectors.groupingBy(
-                        assignment -> assignment.getAssignableRole().getId(),
-                        Collectors.mapping(assignment -> assignment.getAssigningRole(), Collectors.filtering(
-                                assigningRole -> assigningRole.getApp() != null && assigningRole.getApp().isEnabled(),
-                                Collectors.mapping(AppRole::getId, Collectors.toSet())))));
-        for (AppRole role : roles) {
-            Set<UUID> assigningRoleIds = restrictions.get(role.getId());
-            if (assigningRoleIds != null && assigningRoleIds.stream().noneMatch(actorRoleIds::contains)) {
-                throw new UserProfileAssignmentException(
-                        UserProfileAssignmentException.Reason.ROLE_ASSIGNMENT_RESTRICTION);
-            }
-        }
         return roles;
     }
 
@@ -187,18 +166,6 @@ public class CreateUserProfileService {
                     UserProfileAssignmentException.Reason.OFFICE_OUTSIDE_FIRM);
         }
         return offices;
-    }
-
-    private Set<UUID> actorRoleIds(AuthenticatedEntraUser actor) {
-        AuthenticatedUserProfile activeProfile = actor == null ? null : actor.activeProfile();
-        if (activeProfile == null || activeProfile.appRoles() == null) {
-            return Set.of();
-        }
-        return activeProfile.appRoles().stream()
-                .filter(Objects::nonNull)
-                .map(AuthenticatedAppRole::id)
-                .filter(Objects::nonNull)
-                .collect(Collectors.toSet());
     }
 
     private boolean allows(UserType[] restrictions, UserType type) {

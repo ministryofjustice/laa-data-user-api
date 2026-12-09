@@ -25,6 +25,8 @@ import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import uk.gov.justice.laa.datauserapi.application.command.handler.CreateUserProfileHandler;
 import uk.gov.justice.laa.datauserapi.application.command.policy.CreateUserProfileAuthorizationPolicy;
+import uk.gov.justice.laa.datauserapi.application.command.policy.CreateUserProfileRoleAssignmentPolicy;
+import uk.gov.justice.laa.datauserapi.application.command.service.CreateUserProfileRoleAssignmentPolicyInputResolver;
 import uk.gov.justice.laa.datauserapi.application.command.service.CreateUserProfilePersistenceService;
 import uk.gov.justice.laa.datauserapi.application.command.service.CreateUserProfileService;
 import uk.gov.justice.laa.datauserapi.application.command.shared.repository.EntraUserCommandRepository;
@@ -173,7 +175,8 @@ class CreateUserProfileConcurrencyIntegrationTest {
     @EnableTransactionManagement(proxyTargetClass = true)
     @EnableJpaRepositories(basePackageClasses = EntraUserCommandRepository.class)
     @Import({RbacMethodSecurityConfig.class, CreateUserProfileHandler.class, CreateUserProfileService.class,
-        CreateUserProfilePersistenceService.class, CreateUserProfileAuthorizationPolicy.class})
+        CreateUserProfilePersistenceService.class, CreateUserProfileAuthorizationPolicy.class,
+        CreateUserProfileRoleAssignmentPolicy.class, CreateUserProfileRoleAssignmentPolicyInputResolver.class})
     static class Config {
         @Bean
         TechServicesClient techServicesClient() {
