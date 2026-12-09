@@ -141,6 +141,20 @@ class SetActiveProfileServiceTest {
     }
 
     @Test
+    void singleFirmUserIsDeniedEvenWithAnOtherwiseValidSwitch() {
+        EntraUser user = EntraUser.builder().id(USER_ID).entraOid(USER_OID.toString()).multiFirmUser(false).build();
+        UserProfile current = profile(user, FIRST_ID, true, UserType.EXTERNAL);
+        UserProfile selected = profile(user, SELECTED_ID, false, UserType.EXTERNAL);
+        stubUser(user, List.of(current, selected));
+
+        assertThatThrownBy(() -> service.setActiveProfile(command(), actor(USER_ID)))
+                .isInstanceOf(AccessDeniedException.class);
+        assertThat(current.isActiveProfile()).isTrue();
+        assertThat(selected.isActiveProfile()).isFalse();
+        verify(profiles, never()).saveAll(anyCollection());
+    }
+
+    @Test
     void factsChangedBetweenReadAndLockThrowsConflict() {
         EntraUser user = user();
         UserProfile current = profile(user, FIRST_ID, true, UserType.EXTERNAL);
@@ -170,7 +184,7 @@ class SetActiveProfileServiceTest {
     }
 
     private static EntraUser user() {
-        return EntraUser.builder().id(USER_ID).entraOid(USER_OID.toString()).build();
+        return EntraUser.builder().id(USER_ID).entraOid(USER_OID.toString()).multiFirmUser(true).build();
     }
 
     private static UserProfile profile(EntraUser user, UUID id, boolean active, UserType type) {
@@ -186,7 +200,7 @@ class SetActiveProfileServiceTest {
                 .activeProfile(true).userType(UserType.EXTERNAL).build();
         AuthenticatedUserProfile selected = AuthenticatedUserProfile.builder().id(SELECTED_ID)
                 .userType(UserType.EXTERNAL).build();
-        return AuthenticatedEntraUser.builder().id(id).entraOid(USER_OID.toString())
+        return AuthenticatedEntraUser.builder().id(id).entraOid(USER_OID.toString()).multiFirmUser(true)
                 .activeProfile(current).userProfiles(Set.of(current, selected)).build();
     }
 }

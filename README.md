@@ -419,10 +419,13 @@ header independently of what a policy's `input` contains.
 
 Deactivate and reactivate commands additionally send the actor's role and permission context and the target's
 account, firm, and deactivation facts to the OPA sidecar. OPA applies the same-firm, self-target, external-user,
-and reactivation-hierarchy rules in `opa/policies/authz/lifecycle.rego`. The existing Java RBAC checks remain
-in place during this trial; OPA is an additional enforcing gate, and an unavailable or malformed OPA response
-fails closed with HTTP 503. Only a JSON boolean `result` is accepted; strings, numbers, nulls, and
-other result types are rejected rather than coerced into authorization decisions.
+and reactivation-hierarchy rules in `opa/policies/authz/lifecycle.rego`. OPA returns a structured decision
+from `/v1/data/authz/decision` containing `allow` and a typed `reason`. OPA decision logs include the
+reason; the application logs denied policy decisions with `reasonCode`, while clients receive a generic
+denial. Invalid, inconsistent or unknown decisions fail closed with HTTP 503.
+When both engines are enabled, a Java denial can stop the request before OPA is called.
+Deploy the updated OPA policy before the application: the policy retains the old boolean endpoint,
+whereas the updated application requires the new structured decision endpoint.
 
 Enforcement can be controlled independently with `APP_AUTHORIZATION_OPA_ENABLED` and
 `APP_AUTHORIZATION_LEGACY_POLICIES_ENABLED` (or the matching `authorization.opaEnabled` and
@@ -482,7 +485,7 @@ with HTTP 503.
 
 ### OPA UCAST row filtering for user search
 
-`GET /api/v1/queries/users` (`SearchUsersQuery`) uses OPA's Compile API to decide, row-by-row, which
+`GET /api/v1/queries/users` (`SearchUsersQuery`) uses OPA's Compile API when OPA is enabled to decide, row-by-row, which
 `EntraUser` records the actor may see, replacing the previous hand-written JPQL firm/user-type visibility
 branches. `UserSearchVisibilityResolver` sends the actor's internal/external type, firm, and
 `canViewInternalUsers`/`canViewExternalUsers` permission facts to
@@ -493,11 +496,18 @@ handler returns an empty page), or `Conditional` (a UCAST query fragment that mu
 `UcastPredicateTranslator` is a generic, field-scoped translator from UCAST (`and`/`or`/`not` compounds and
 `eq`/`ne`/`in`/`nin`/`lt`/`lte`/`gt`/`gte`/`contains`/`startswith`/`endswith` field operators) into JPA
 Criteria `Predicate`s; it fails closed if OPA returns a field name or operator the caller has not explicitly
-bound. `UserSearchSpecificationMapper` binds the three fields this policy can emit (`row.user_type`,
-`row.firm_id`, `row.multi_firm_user`) to the corresponding JPA paths, coercing UCAST's
-string/boolean scalars into the target Java types (enum, `UUID`), and combines the resulting visibility
+bound. `UserSearchSpecificationMapper` binds the fields this policy can emit (`row.user_type`,
+`row.firm_id`, `row.multi_firm_user` and `row.active_profile`) to the corresponding JPA paths, coercing UCAST's
+string scalars into the target Java types (enum, `UUID`), and combines the resulting visibility
 predicate with the existing free-text, firm, user-type, status, and app-role search filters in a single
 `Specification<EntraUser>`, preserving `SELECT DISTINCT`/`COUNT(DISTINCT)` semantics via `query.distinct(true)`.
+Internal actors with `VIEW_INTERNAL_USER` see internal users, and those with `VIEW_EXTERNAL_USER`
+see external users across all firms. External actors with `VIEW_EXTERNAL_USER` see external users,
+only when they have an external profile in the actor's current firm. For multi-firm users, that
+profile must be active; an inactive profile in the actor's firm does not grant visibility.
+An external actor without a current firm sees no users. Accounts cannot have both internal and external
+profiles. Deploy the application with the new field bindings before the updated OPA policy; the older
+policy does not enforce the active-profile restriction during the rollout.
 Profile-less `EntraUser` rows (no `UserProfile` at all) are never returned by this search: the
 specification unconditionally requires a joined `UserProfile` row, independent of the visibility
 filter (including `AllowAll`), since `UserProfileSummaryView` has no profile to describe for them.
@@ -506,6 +516,9 @@ filter (including `AllowAll`), since `UserProfileSummaryView` has no profile to 
 `authzRole=true` and name `FIRM_USER_MANAGER` (`AuthzRole.FIRM_USER_MANAGER`), checked via an `EXISTS`
 subquery to avoid row duplication from the many-to-many `appRoles` join. Both filters combine with
 every other search predicate and the visibility filter using AND.
+When `APP_AUTHORIZATION_OPA_ENABLED=false` (or Helm `authorization.opaEnabled: false`), the
+`UserSearchJavaVisibilityPolicy` builds equivalent row filters in Java, so user search continues to work
+without an OPA sidecar. The same row visibility rules apply in either mode.
 `EntraUserQueryRepository` now exposes `findAll(Specification<EntraUser>, Pageable)` rather than the removed
 JPQL `searchUsers` queries. `CanSearchUsersPolicy`'s own RBAC check (whether the actor may call this endpoint
 at all) is unchanged by this work; only the row-level visibility filtering it previously expressed in JPQL has

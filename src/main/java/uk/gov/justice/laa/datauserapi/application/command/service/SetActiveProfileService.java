@@ -48,7 +48,8 @@ public class SetActiveProfileService {
 
     public CommandResult setActiveProfile(SetActiveProfileCommand command, AuthenticatedEntraUser actor) {
         SetActiveProfileFacts facts = factsLoader.load(command);
-        PolicyDecision decision = evaluateEngines(facts.context(), actor, facts.activeExternal());
+        PolicyDecision decision =
+                evaluateEngines(facts.context(), actor, facts.activeExternal(), facts.multiFirmUser());
         if (!decision.granted()) {
             throw new AuthorizationDeniedException("Active profile selection denied",
                     new PolicyAuthorizationDenial(decision.reason()));
@@ -62,17 +63,18 @@ public class SetActiveProfileService {
      * engines run when both are enabled, and disabling legacy policies only takes effect while OPA
      * is enabled.
      */
-    private PolicyDecision evaluateEngines(
-            SetActiveProfileContext context, AuthenticatedEntraUser actor, boolean activeExternal) {
+    private PolicyDecision evaluateEngines(SetActiveProfileContext context, AuthenticatedEntraUser actor,
+            boolean activeExternal, boolean multiFirmUser) {
         boolean legacyEnabled = engines.legacyPoliciesEnabled() || !engines.opaEnabled();
         if (legacyEnabled) {
-            PolicyDecision legacyDecision = legacyPolicy.evaluateCurrentState(context, actor, activeExternal);
+            PolicyDecision legacyDecision =
+                    legacyPolicy.evaluateCurrentState(context, actor, activeExternal, multiFirmUser);
             if (!legacyDecision.granted()) {
                 return legacyDecision;
             }
         }
         return engines.opaEnabled()
-                ? opaPolicy.evaluateCurrentState(context, actor, activeExternal)
+                ? opaPolicy.evaluateCurrentState(context, actor, activeExternal, multiFirmUser)
                 : PolicyDecision.allow();
     }
 }

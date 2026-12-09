@@ -131,6 +131,24 @@ class SetActiveProfileAuthorizationIntegrationTest {
     }
 
     @Test
+    void singleFirmActorIsDeniedBeforeServiceRuns() {
+        AuthenticatedUserProfile profile = AuthenticatedUserProfile.builder()
+                .id(PROFILE_ID).activeProfile(true).userType(UserType.EXTERNAL).build();
+        AuthenticatedEntraUser actor = AuthenticatedEntraUser.builder()
+                .id(OWNER_ID)
+                .entraOid(USER_ID.toString())
+                .multiFirmUser(false)
+                .activeProfile(profile)
+                .userProfiles(Set.of(profile))
+                .build();
+
+        assertDenied(PolicyDenialReason.ACTOR_NOT_MULTI_FIRM_USER,
+                () -> handler.handle(command(), actor));
+
+        verifyNoInteractions(service);
+    }
+
+    @Test
     void internalTargetProfileIsDeniedToAnExternalActor() {
         when(repository.findForSetActiveProfileAuthorization(PROFILE_ID))
                 .thenReturn(Optional.of(UserProfile.builder()
@@ -179,7 +197,8 @@ class SetActiveProfileAuthorizationIntegrationTest {
         AuthenticatedUserProfile profile = AuthenticatedUserProfile.builder()
                 .id(PROFILE_ID).activeProfile(true).userType(UserType.EXTERNAL).build();
         AuthenticatedEntraUser actor = AuthenticatedEntraUser.builder().id(UUID.randomUUID())
-                .entraOid(UUID.randomUUID().toString()).activeProfile(profile).userProfiles(Set.of(profile)).build();
+                .entraOid(UUID.randomUUID().toString()).multiFirmUser(true)
+                .activeProfile(profile).userProfiles(Set.of(profile)).build();
         assertDenied(PolicyDenialReason.TARGET_PROFILE_NOT_VISIBLE, () -> handler.handle(command(), actor));
         verifyNoInteractions(service);
     }
@@ -201,6 +220,7 @@ class SetActiveProfileAuthorizationIntegrationTest {
         return AuthenticatedEntraUser.builder()
                 .id(OWNER_ID)
                 .entraOid(UUID.randomUUID().toString())
+                .multiFirmUser(true)
                 .activeProfile(profile)
                 .userProfiles(Set.of(profile))
                 .build();

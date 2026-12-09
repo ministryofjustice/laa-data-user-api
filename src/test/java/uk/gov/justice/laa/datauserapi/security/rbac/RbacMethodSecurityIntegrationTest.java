@@ -11,6 +11,7 @@ import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
+import org.springframework.context.annotation.Primary;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authentication.TestingAuthenticationToken;
 import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
@@ -35,6 +36,7 @@ import uk.gov.justice.laa.datauserapi.application.command.service.UserProfileOff
 import uk.gov.justice.laa.datauserapi.application.command.useraccount.UpdateUserDetailsCommand;
 import uk.gov.justice.laa.datauserapi.application.command.userprofile.UpdateUserProfileUnrestrictedOfficesCommand;
 import uk.gov.justice.laa.datauserapi.application.command.dto.UserDeactivationContext;
+import uk.gov.justice.laa.datauserapi.application.command.dto.UserLifecycleAuthorizationContext;
 import uk.gov.justice.laa.datauserapi.application.command.mapper.BulkDeactivateFirmUsersMapper;
 import uk.gov.justice.laa.datauserapi.application.command.service.BulkDeactivateFirmUsersService;
 import uk.gov.justice.laa.datauserapi.application.command.service.DeactivateUserService;
@@ -74,6 +76,8 @@ import uk.gov.justice.laa.datauserapi.model.AuthzRole;
 import uk.gov.justice.laa.datauserapi.model.DeactivationType;
 import uk.gov.justice.laa.datauserapi.model.Permission;
 import uk.gov.justice.laa.datauserapi.exception.OpaUnavailableException;
+import uk.gov.justice.laa.datauserapi.security.opa.OpaAuthorizationClient;
+import uk.gov.justice.laa.datauserapi.security.opa.OpaLifecycleDecision;
 import uk.gov.justice.laa.datauserapi.service.DeactivationTypeResolver;
 
 import java.util.Optional;
@@ -103,6 +107,50 @@ import static org.mockito.ArgumentMatchers.eq;
  */
 @SpringJUnitConfig(RbacMethodSecurityIntegrationTest.TestConfig.class)
 class RbacMethodSecurityIntegrationTest {
+
+    @Test
+    void realOpaPolicyDenialIsEnforcedByProxiedReactivateHandler() {
+        new ApplicationContextRunner().withUserConfiguration(TestConfig.class, RealOpaPolicyConfig.class)
+                .withPropertyValues("app.authorization.legacy-policies-enabled=false", "app.authorization.opa-enabled=true")
+                .run(context -> {
+                    UUID targetId = UUID.randomUUID();
+                    var actor = RbacTestActors.actorWith(Permission.ENABLE_EXTERNAL_USER);
+                    var users = context.getBean(UserCommandService.class);
+                    when(users.getLifecycleAuthorizationContext(targetId)).thenReturn(
+                            new UserLifecycleAuthorizationContext(UserType.EXTERNAL, UUID.randomUUID(),
+                                    false, true, Optional.empty()));
+                    var client = context.getBean(OpaAuthorizationClient.class);
+                    when(client.lifecycleDecision(any())).thenReturn(
+                            new OpaLifecycleDecision(false, OpaLifecycleDecision.Reason.TARGET_USER_NOT_DEACTIVATED));
+
+                    assertThatThrownBy(() -> context.getBean(ReactivateUserHandler.class)
+                            .handle(new ReactivateUserCommand(targetId, "verified"), actor))
+                            .isInstanceOf(org.springframework.security.authorization.AuthorizationDeniedException.class)
+                            .satisfies(exception -> {
+                                var denial = (org.springframework.security.authorization.AuthorizationDeniedException) exception;
+                                assertThat(denial.getAuthorizationResult()).isEqualTo(
+                                        new PolicyAuthorizationDenial(PolicyDenialReason.TARGET_USER_NOT_DEACTIVATED));
+                            });
+                    verify(client).lifecycleDecision(any());
+                    verifyNoInteractions(context.getBean(UserAccountLifecycleService.class),
+                            context.getBean(TechServicesClient.class));
+                });
+    }
+
+    @Configuration(proxyBeanMethods = false)
+    static class RealOpaPolicyConfig {
+        @Bean
+        OpaAuthorizationClient opaAuthorizationClient() {
+            return mock(OpaAuthorizationClient.class);
+        }
+
+        @Bean
+        @Primary
+        OpaLifecycleAuthorizationPolicy realOpaLifecycleAuthorizationPolicy(
+                UserCommandService users, OpaAuthorizationClient client) {
+            return new OpaLifecycleAuthorizationPolicy(users, client);
+        }
+    }
 
     @ParameterizedTest
     @CsvSource({

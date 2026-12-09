@@ -5,6 +5,6 @@ package uk.gov.justice.laa.datauserapi.application.command.dto;
  * this shape (one unlocked, one row-locked) are compared for equality to detect whether the state
  * an authorization decision was made against has since changed.
  */
-public record SetActiveProfileFacts(SetActiveProfileContext context, boolean activeExternal) {
+public record SetActiveProfileFacts(SetActiveProfileContext context, boolean activeExternal, boolean multiFirmUser) {
 }
 

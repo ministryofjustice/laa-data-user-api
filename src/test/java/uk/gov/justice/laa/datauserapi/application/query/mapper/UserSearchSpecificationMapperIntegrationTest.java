@@ -37,6 +37,8 @@ import uk.gov.justice.laa.datauserapi.exception.InvalidRequestException;
 import uk.gov.justice.laa.datauserapi.model.AuthzRole;
 import uk.gov.justice.laa.datauserapi.security.opa.usersearch.UcastNode;
 import uk.gov.justice.laa.datauserapi.security.opa.usersearch.UserSearchVisibilityFilter;
+import uk.gov.justice.laa.datauserapi.security.opa.usersearch.UserSearchJavaVisibilityPolicy;
+import uk.gov.justice.laa.datauserapi.security.opa.usersearch.UserSearchVisibilityActor;
 
 /**
  * Database-backed test of {@link UserSearchSpecificationMapper} combined with
@@ -68,6 +70,7 @@ class UserSearchSpecificationMapperIntegrationTest {
     private JdbcTemplate jdbc;
 
     private final UserSearchSpecificationMapper mapper = new UserSearchSpecificationMapper();
+    private final UserSearchJavaVisibilityPolicy javaVisibilityPolicy = new UserSearchJavaVisibilityPolicy();
 
     @BeforeEach
     void seed() {
@@ -108,8 +111,13 @@ class UserSearchSpecificationMapperIntegrationTest {
 
     @Test
     void externalActorSeesOnlyOwnFirmRows() {
-        UserSearchVisibilityFilter visibility =
-                new UserSearchVisibilityFilter.Conditional(new UcastNode.Field("row.firm_id", "eq", FIRM_A.toString()));
+        UUID internalInFirm = new UUID(0, 15);
+        UUID multiFirmOtherFirm = new UUID(0, 16);
+        insertUser(internalInFirm, "internalInFirm", true);
+        insertProfile(internalInFirm, "INTERNAL", FIRM_A);
+        insertUser(multiFirmOtherFirm, "multiFirmOtherFirm", true);
+        insertProfile(multiFirmOtherFirm, "EXTERNAL", FIRM_B);
+        UserSearchVisibilityFilter visibility = externalVisibility(FIRM_A);
 
         Page<EntraUser> result = search(visibility);
 
@@ -118,10 +126,74 @@ class UserSearchSpecificationMapperIntegrationTest {
     }
 
     @Test
-    void internalActorWithOnlyExternalPermissionExcludesSingleFirmInternalRows() {
-        UserSearchVisibilityFilter visibility = new UserSearchVisibilityFilter.Conditional(new UcastNode.Compound("or", List.of(
-                new UcastNode.Field("row.multi_firm_user", "eq", true),
-                new UcastNode.Field("row.user_type", "eq", "EXTERNAL"))));
+    void externalActorCannotSeeMultiFirmUserWithInactiveProfileInOwnFirm() {
+        UserSearchVisibilityFilter visibility = javaVisibilityPolicy.resolve(
+                new UserSearchVisibilityActor(false, true, false, true, FIRM_B));
+
+        Page<EntraUser> result = search(visibility);
+
+        assertThat(result.getContent()).extracting(EntraUser::getId).containsExactly(EXTERNAL_FIRM_B_USER);
+        assertThat(result.getTotalElements()).isEqualTo(1);
+    }
+
+    @Test
+    void javaVisibilityPolicyAllowsExternalActorToSeeOwnFirmIncludingActiveMultiFirmProfile() {
+        UserSearchVisibilityFilter visibility = javaVisibilityPolicy.resolve(
+                new UserSearchVisibilityActor(false, true, false, true, FIRM_A));
+
+        assertThat(search(visibility).getContent()).extracting(EntraUser::getId)
+                .containsExactlyInAnyOrder(EXTERNAL_FIRM_A_USER, MULTI_FIRM_EXTERNAL_FIRM_A_USER);
+    }
+
+    @Test
+    void switchingMultiFirmActiveProfileChangesFirmVisibility() {
+        jdbc.update("UPDATE user_profile SET active_profile = FALSE WHERE entra_user_id = ?", MULTI_FIRM_EXTERNAL_FIRM_A_USER);
+        jdbc.update("UPDATE user_profile SET active_profile = TRUE WHERE entra_user_id = ? AND firm_id = ?",
+                MULTI_FIRM_EXTERNAL_FIRM_A_USER, FIRM_B);
+
+        assertThat(search(javaVisibilityPolicy.resolve(
+                new UserSearchVisibilityActor(false, true, false, true, FIRM_A))).getContent()).extracting(EntraUser::getId)
+                .containsExactly(EXTERNAL_FIRM_A_USER);
+        assertThat(search(javaVisibilityPolicy.resolve(
+                new UserSearchVisibilityActor(false, true, false, true, FIRM_B))).getContent()).extracting(EntraUser::getId)
+                .containsExactlyInAnyOrder(EXTERNAL_FIRM_B_USER, MULTI_FIRM_EXTERNAL_FIRM_A_USER);
+    }
+
+    @Test
+    void javaVisibilityPolicyAllowsInternalActorWithBothViewPermissionsToSeeAllProfiles() {
+        UserSearchVisibilityFilter visibility = javaVisibilityPolicy.resolve(
+                new UserSearchVisibilityActor(true, false, true, true, null));
+
+        assertThat(search(visibility).getContent()).extracting(EntraUser::getId)
+                .containsExactlyInAnyOrder(INTERNAL_USER, EXTERNAL_FIRM_A_USER,
+                        EXTERNAL_FIRM_B_USER, MULTI_FIRM_EXTERNAL_FIRM_A_USER);
+    }
+
+    @Test
+    void javaVisibilityPolicyDeniesExternalActorWithoutFirm() {
+        UserSearchVisibilityFilter visibility = javaVisibilityPolicy.resolve(
+                new UserSearchVisibilityActor(false, true, false, true, null));
+
+        assertThat(visibility).isInstanceOf(UserSearchVisibilityFilter.DenyAll.class);
+    }
+
+    @Test
+    void externalActorCannotSeeMultiFirmUserWithoutActiveProfile() {
+        jdbc.update("UPDATE user_profile SET active_profile = FALSE WHERE entra_user_id = ?", MULTI_FIRM_EXTERNAL_FIRM_A_USER);
+
+        assertThat(search(externalVisibility(FIRM_A)).getContent()).extracting(EntraUser::getId)
+                .containsExactly(EXTERNAL_FIRM_A_USER);
+        assertThat(search(externalVisibility(FIRM_B)).getContent()).extracting(EntraUser::getId)
+                .containsExactly(EXTERNAL_FIRM_B_USER);
+    }
+
+    @Test
+    void internalActorWithOnlyExternalPermissionExcludesInternalRowsIncludingMultiFirm() {
+        UUID multiFirmInternal = new UUID(0, 15);
+        insertUser(multiFirmInternal, "multiFirmInternal", true);
+        insertProfile(multiFirmInternal, "INTERNAL", null);
+        UserSearchVisibilityFilter visibility =
+                new UserSearchVisibilityFilter.Conditional(new UcastNode.Field("row.user_type", "eq", "EXTERNAL"));
 
         Page<EntraUser> result = search(visibility);
 
@@ -133,7 +205,6 @@ class UserSearchSpecificationMapperIntegrationTest {
     void internalActorWithBothPermissionsSeesEveryRowThatHasProfile() {
         UserSearchVisibilityFilter visibility = new UserSearchVisibilityFilter.Conditional(new UcastNode.Compound("or", List.of(
                 new UcastNode.Field("row.user_type", "eq", "INTERNAL"),
-                new UcastNode.Field("row.multi_firm_user", "eq", true),
                 new UcastNode.Field("row.user_type", "eq", "EXTERNAL"))));
 
         Page<EntraUser> result = search(visibility);
@@ -297,6 +368,17 @@ class UserSearchSpecificationMapperIntegrationTest {
 
     private Page<EntraUser> search(UserSearchVisibilityFilter visibility) {
         return repository.findAll(mapper.specification(criteria(null), visibility), PageRequest.of(0, 100));
+    }
+
+    private UserSearchVisibilityFilter externalVisibility(UUID firmId) {
+        UcastNode userType = new UcastNode.Field("row.user_type", "eq", "EXTERNAL");
+        UcastNode firm = new UcastNode.Field("row.firm_id", "eq", firmId.toString());
+        UcastNode singleFirm = new UcastNode.Compound("and", List.of(
+                userType, firm, new UcastNode.Field("row.multi_firm_user", "eq", false)));
+        UcastNode multiFirm = new UcastNode.Compound("and", List.of(
+                userType, firm, new UcastNode.Field("row.multi_firm_user", "eq", true),
+                new UcastNode.Field("row.active_profile", "eq", true)));
+        return new UserSearchVisibilityFilter.Conditional(new UcastNode.Compound("or", List.of(singleFirm, multiFirm)));
     }
 
     private UserSearchCriteria criteria(String firmCode) {

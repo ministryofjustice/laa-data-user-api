@@ -72,7 +72,8 @@ public class UserSearchSpecificationMapper {
                 Map<String, FieldBinding> visibilityFields = Map.of(
                         "row.user_type", new FieldBinding(up.get("userType"), value -> UserType.valueOf((String) value)),
                         "row.firm_id", new FieldBinding(firm.get("id"), value -> UUID.fromString((String) value)),
-                        "row.multi_firm_user", new FieldBinding(root.get("multiFirmUser")));
+                        "row.multi_firm_user", new FieldBinding(root.get("multiFirmUser")),
+                        "row.active_profile", new FieldBinding(up.get("activeProfile")));
                 predicates.add(UcastPredicateTranslator.toPredicate(conditional.query(), builder, visibilityFields));
             } else if (visibility instanceof UserSearchVisibilityFilter.DenyAll) {
                 throw new IllegalStateException(
@@ -230,4 +231,3 @@ public class UserSearchSpecificationMapper {
                 .otherwise(2);
     }
 }
-

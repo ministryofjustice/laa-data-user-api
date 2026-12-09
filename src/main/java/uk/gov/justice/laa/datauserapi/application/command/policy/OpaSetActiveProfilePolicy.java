@@ -38,17 +38,17 @@ public class OpaSetActiveProfilePolicy implements AuthorizationPolicy<SetActiveP
 
     @Override
     public @NonNull PolicyDecision evaluate(SetActiveProfileContext context, AuthenticatedEntraUser actor) {
-        return evaluateCurrentState(context, actor, isTokenActiveExternalProfile(actor));
+        return evaluateCurrentState(context, actor, isTokenActiveExternalProfile(actor), isMultiFirmUser(actor));
     }
 
     /**
-     * Re-evaluates with a freshly verified (e.g. under a row lock) actor active-profile state,
-     * rather than trusting the token claim used by {@link #evaluate}.
+     * Re-evaluates with freshly verified (e.g. under a row lock) actor state, rather than trusting
+     * the token claims used by {@link #evaluate}.
      */
-    public PolicyDecision evaluateCurrentState(
-            SetActiveProfileContext context, AuthenticatedEntraUser actor, boolean activeExternalProfile) {
+    public PolicyDecision evaluateCurrentState(SetActiveProfileContext context, AuthenticatedEntraUser actor,
+            boolean activeExternalProfile, boolean multiFirmUser) {
         SetActiveProfileOpaInput input = new SetActiveProfileOpaInput(
-                new SetActiveProfileOpaInput.Actor(userType(actor), activeExternalProfile),
+                new SetActiveProfileOpaInput.Actor(userType(actor), activeExternalProfile, multiFirmUser),
                 new SetActiveProfileOpaInput.Target(
                         context != null && context.profileExists(),
                         ownedByActor(context, actor),
@@ -78,6 +78,10 @@ public class OpaSetActiveProfilePolicy implements AuthorizationPolicy<SetActiveP
     private static boolean isTokenActiveExternalProfile(AuthenticatedEntraUser actor) {
         AuthenticatedUserProfile activeProfile = actor == null ? null : actor.activeProfile();
         return activeProfile != null && activeProfile.activeProfile() && activeProfile.userType() == UserType.EXTERNAL;
+    }
+
+    private static boolean isMultiFirmUser(AuthenticatedEntraUser actor) {
+        return actor != null && actor.multiFirmUser();
     }
 
     private static String userType(AuthenticatedEntraUser actor) {

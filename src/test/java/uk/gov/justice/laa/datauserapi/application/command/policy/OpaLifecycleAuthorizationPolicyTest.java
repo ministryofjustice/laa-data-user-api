@@ -15,6 +15,8 @@ import uk.gov.justice.laa.datauserapi.model.DeactivationType;
 import uk.gov.justice.laa.datauserapi.model.Permission;
 import uk.gov.justice.laa.datauserapi.security.opa.OpaAuthorizationClient;
 import uk.gov.justice.laa.datauserapi.security.opa.OpaAuthorizationInput;
+import uk.gov.justice.laa.datauserapi.security.opa.OpaLifecycleDecision;
+import uk.gov.justice.laa.datauserapi.security.rbac.PolicyDenialReason;
 
 import java.util.Optional;
 import java.util.Set;
@@ -58,11 +60,12 @@ class OpaLifecycleAuthorizationPolicyTest {
         when(userCommandService.getLifecycleAuthorizationContext(targetId)).thenReturn(
                 new UserLifecycleAuthorizationContext(
                         UserType.EXTERNAL, firmId, false, true, Optional.empty()));
-        when(opaAuthorizationClient.isAllowed(any())).thenReturn(true);
+        when(opaAuthorizationClient.lifecycleDecision(any())).thenReturn(
+                new OpaLifecycleDecision(true, OpaLifecycleDecision.Reason.ALLOWED));
 
         assertThat(policy.evaluate(command, actor).granted()).isTrue();
 
-        verify(opaAuthorizationClient).isAllowed(new OpaAuthorizationInput(
+        verify(opaAuthorizationClient).lifecycleDecision(new OpaAuthorizationInput(
                 "deactivate",
                 new OpaAuthorizationInput.Actor(
                         actorId.toString(), "INTERNAL", null,
@@ -86,10 +89,12 @@ class OpaLifecycleAuthorizationPolicyTest {
         when(userCommandService.getLifecycleAuthorizationContext(targetId)).thenReturn(
                 new UserLifecycleAuthorizationContext(
                         UserType.EXTERNAL, UUID.randomUUID(), false, true, Optional.empty()));
-        when(opaAuthorizationClient.isAllowed(any())).thenReturn(false);
+        when(opaAuthorizationClient.lifecycleDecision(any())).thenReturn(
+                new OpaLifecycleDecision(false, OpaLifecycleDecision.Reason.TARGET_USER_NOT_DEACTIVATED));
 
-        assertThat(policy.evaluate(
-                DeactivateUserCommand.builder().userEntraObjectId(targetId).build(), actor).granted()).isFalse();
+        var result = policy.evaluate(DeactivateUserCommand.builder().userEntraObjectId(targetId).build(), actor);
+        assertThat(result.granted()).isFalse();
+        assertThat(result.reason()).isEqualTo(PolicyDenialReason.TARGET_USER_NOT_DEACTIVATED);
     }
 
     @Test
@@ -110,12 +115,13 @@ class OpaLifecycleAuthorizationPolicyTest {
         when(userCommandService.getLifecycleAuthorizationContext(targetId)).thenReturn(
                 new UserLifecycleAuthorizationContext(
                         UserType.EXTERNAL, firmId, false, false, Optional.of(DeactivationType.FIRM)));
-        when(opaAuthorizationClient.isAllowed(any())).thenReturn(true);
+        when(opaAuthorizationClient.lifecycleDecision(any())).thenReturn(
+                new OpaLifecycleDecision(true, OpaLifecycleDecision.Reason.ALLOWED));
 
         assertThat(policy.evaluate(
                 ReactivateUserCommand.builder().userEntraObjectId(targetId).build(), actor).granted()).isTrue();
 
-        verify(opaAuthorizationClient).isAllowed(new OpaAuthorizationInput(
+        verify(opaAuthorizationClient).lifecycleDecision(new OpaAuthorizationInput(
                 "reactivate",
                 new OpaAuthorizationInput.Actor(
                         actorId.toString(), "INTERNAL", null,

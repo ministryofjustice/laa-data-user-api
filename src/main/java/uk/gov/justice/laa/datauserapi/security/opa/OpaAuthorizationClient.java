@@ -33,11 +33,11 @@ public class OpaAuthorizationClient {
         this.restClient = opaRestClient;
     }
 
-    public boolean isAllowed(OpaAuthorizationInput input) {
+    public OpaLifecycleDecision lifecycleDecision(OpaAuthorizationInput input) {
         JsonNode response;
         try {
             response = restClient.post()
-                    .uri("/v1/data/authz/allow")
+                    .uri("/v1/data/authz/decision")
                     .body(toRequest(input))
                     .retrieve()
                     .body(JsonNode.class);
@@ -46,10 +46,21 @@ public class OpaAuthorizationClient {
         }
 
         JsonNode result = response == null ? null : response.get("result");
-        if (result == null || !result.isBoolean()) {
-            throw new OpaUnavailableException("OPA authorization response did not contain a boolean decision");
+        if (result == null || !result.isObject() || !result.path("allow").isBoolean()
+                || !result.path("reason").isString()) {
+            throw new OpaUnavailableException("OPA lifecycle response contained an invalid decision");
         }
-        return result.booleanValue();
+        OpaLifecycleDecision.Reason reason;
+        try {
+            reason = OpaLifecycleDecision.Reason.valueOf(result.get("reason").stringValue());
+        } catch (IllegalArgumentException exception) {
+            throw new OpaUnavailableException("OPA lifecycle response contained an unsupported reason", exception);
+        }
+        boolean allow = result.get("allow").booleanValue();
+        if (allow != (reason == OpaLifecycleDecision.Reason.ALLOWED)) {
+            throw new OpaUnavailableException("OPA lifecycle response contained an inconsistent decision");
+        }
+        return new OpaLifecycleDecision(allow, reason);
     }
 
     public Optional<List<String>> callerPermissions(List<String> roles) {
@@ -287,7 +298,8 @@ public class OpaAuthorizationClient {
 
         Map<String, Object> actor = Map.of(
                 "user_type", input.actor().userType(),
-                "active_external_profile", input.actor().activeExternalProfile());
+                "active_external_profile", input.actor().activeExternalProfile(),
+                "multi_firm_user", input.actor().multiFirmUser());
 
         return Map.of("actor", actor, "target", target);
     }

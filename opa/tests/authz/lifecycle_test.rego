@@ -1,6 +1,51 @@
 package authz
 
 import future.keywords.if
+import future.keywords.in
+
+lifecycle_input := {
+	"action": "reactivate",
+	"actor": {
+		"entra_oid": "actor-id",
+		"user_type": "INTERNAL",
+		"firm_id": null,
+		"silas_role_identifiers": ["External User Admin"],
+		"permissions": ["ENABLE_EXTERNAL_USER"],
+	},
+	"target": {
+		"entra_oid": "target-id",
+		"user_type": "EXTERNAL",
+		"firm_id": "firm-a",
+		"multi_firm": false,
+		"active": false,
+		"deactivation_type": "FIRM",
+	},
+}
+
+test_lifecycle_decision_contains_reason if {
+	decision == {"allow": true, "reason": "ALLOWED"} with input as lifecycle_input
+	decision == {"allow": false, "reason": "TARGET_USER_NOT_EXTERNAL"} with input as
+		object.union(lifecycle_input, {"target": object.union(lifecycle_input.target, {"user_type": "INTERNAL", "active": true})})
+	decision == {"allow": false, "reason": "TARGET_USER_NOT_DEACTIVATED"} with input as
+		object.union(lifecycle_input, {"target": object.union(lifecycle_input.target, {"active": true})})
+	decision == {"allow": false, "reason": "REACTIVATION_NOT_ALLOWED_FOR_DEACTIVATION_TYPE"} with input as
+		object.union(lifecycle_input, {"target": object.union(lifecycle_input.target, {"deactivation_type": "PRIVILEGED"})})
+	decision == {"allow": false, "reason": "ACTOR_MISSING_LIFECYCLE_PERMISSION"} with input as
+		object.union(lifecycle_input, {"actor": object.union(lifecycle_input.actor, {"permissions": []})})
+	decision == {"allow": false, "reason": "SELF_TARGET_NOT_ALLOWED"} with input as
+		object.union(lifecycle_input, {"target": object.union(lifecycle_input.target, {"entra_oid": "actor-id"})})
+	decision == {"allow": false, "reason": "LIFECYCLE_IDENTITY_MISSING"} with input as
+		object.union(lifecycle_input, {"target": object.union(lifecycle_input.target, {"entra_oid": null})})
+	decision == {"allow": false, "reason": "LIFECYCLE_FIRM_SCOPE_DENIED"} with input as
+		object.union(lifecycle_input, {"actor": object.union(lifecycle_input.actor, {"user_type": "EXTERNAL", "firm_id": "firm-b"})})
+	decision == {"allow": false, "reason": "INVALID_LIFECYCLE_ACTION"} with input as
+		object.union(lifecycle_input, {"action": "unknown"})
+	decision == {"allow": true, "reason": "ALLOWED"} with input as
+		object.union(lifecycle_input, {"action": "deactivate", "actor": object.union(lifecycle_input.actor,
+			{"permissions": ["DISABLE_EXTERNAL_USER"]})})
+	decision == {"allow": false, "reason": "ACTOR_MISSING_LIFECYCLE_PERMISSION"} with input as
+		object.union(lifecycle_input, {"action": "deactivate"})
+}
 
 test_same_firm_external_manager_can_deactivate if {
 	allow with input as {

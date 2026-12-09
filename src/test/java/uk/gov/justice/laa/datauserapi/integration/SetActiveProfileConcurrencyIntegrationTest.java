@@ -85,8 +85,8 @@ class SetActiveProfileConcurrencyIntegrationTest {
     void seed() {
         jdbc.execute("TRUNCATE entra_user, user_profile CASCADE");
         jdbc.update("""
-                INSERT INTO entra_user (id, entra_oid, first_name, last_name, email, status, enabled)
-                VALUES (?, ?, 'First', 'Last', 'user@example.test', 'ACTIVE', TRUE)
+                INSERT INTO entra_user (id, entra_oid, first_name, last_name, email, status, enabled, multi_firm_user)
+                VALUES (?, ?, 'First', 'Last', 'user@example.test', 'ACTIVE', TRUE, TRUE)
                 """, USER_ID, USER_OID.toString());
         jdbc.update("""
                 INSERT INTO user_profile (id, entra_user_id, user_type, active_profile, silas_status)
@@ -137,7 +137,7 @@ class SetActiveProfileConcurrencyIntegrationTest {
                 .activeProfile(true).userType(UserType.EXTERNAL).build();
         AuthenticatedUserProfile b = AuthenticatedUserProfile.builder().id(PROFILE_B)
                 .userType(UserType.EXTERNAL).build();
-        return AuthenticatedEntraUser.builder().id(USER_ID).entraOid(USER_OID.toString())
+        return AuthenticatedEntraUser.builder().id(USER_ID).entraOid(USER_OID.toString()).multiFirmUser(true)
                 .activeProfile(a).userProfiles(Set.of(a, b)).build();
     }
 

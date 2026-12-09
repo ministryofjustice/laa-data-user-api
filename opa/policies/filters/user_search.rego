@@ -4,13 +4,12 @@ import future.keywords.if
 
 # Row-level visibility filter for the user search query (GET /api/v1/queries/users).
 #
-# Mirrors the three visibility branches previously hard-coded as a JPQL OR-condition in
-# EntraUserQueryRepository#searchUsers: an actor may see a row (an EntraUser joined to one of
-# its UserProfiles) when any of the following hold:
+# An actor may see a row (an EntraUser joined to one of its UserProfiles) when any of
+# the following hold:
 #   1. the actor is internal, holds VIEW_INTERNAL_USER, and the row is an internal profile;
-#   2. the actor is external, holds VIEW_EXTERNAL_USER, and the row's firm matches the actor's firm;
-#   3. the actor is internal and holds VIEW_EXTERNAL_USER, and the row is a multi-firm user or an
-#      external profile.
+#   2. the actor is internal, holds VIEW_EXTERNAL_USER, and the row is an external profile;
+#   3. the actor is external, holds VIEW_EXTERNAL_USER, and the external profile's firm matches
+#      the actor's firm. For multi-firm users that profile must also be active.
 #
 # Profile-less rows (an EntraUser with no UserProfile at all) are never included: this search
 # returns user profiles, and UserProfileSummaryView has nothing to describe for such a row.
@@ -36,13 +35,19 @@ user_search_include if {
 user_search_include if {
     input.actor.actor_external
     input.actor.can_view_external_users
+    input.actor.firm_id != null
+    input.row.user_type == "EXTERNAL"
     input.row.firm_id == input.actor.firm_id
+    external_profile_visible
 }
 
-user_search_include if {
-    input.actor.actor_internal
-    input.actor.can_view_external_users
+external_profile_visible if {
+    input.row.multi_firm_user == false
+}
+
+external_profile_visible if {
     input.row.multi_firm_user == true
+    input.row.active_profile == true
 }
 
 user_search_include if {

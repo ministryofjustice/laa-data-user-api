@@ -6,6 +6,7 @@ import java.time.Duration;
 
 import org.slf4j.MDC;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.client.JdkClientHttpRequestFactory;
@@ -13,6 +14,7 @@ import org.springframework.web.client.RestClient;
 import uk.gov.justice.laa.datauserapi.config.CorrelationIdFilter;
 
 @Configuration(proxyBeanMethods = false)
+@EnableConfigurationProperties(OpaAuthorizationProperties.class)
 public class OpaRestClientConfiguration {
 
     @Bean

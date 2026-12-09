@@ -25,6 +25,6 @@ public final class SetActiveProfileFactsMapper {
         boolean activeExternal = profiles.stream().anyMatch(profile -> profile.isActiveProfile()
                 && profile.getUserType() == UserType.EXTERNAL
                 && profile.getEntraUser().getId().equals(user.getId()));
-        return new SetActiveProfileFacts(context, activeExternal);
+        return new SetActiveProfileFacts(context, activeExternal, user.isMultiFirmUser());
     }
 }

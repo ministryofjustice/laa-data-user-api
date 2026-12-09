@@ -1,8 +1,39 @@
 package authz
 
 import future.keywords.if
+import future.keywords.in
 
 default allow := false
+
+decision := {"allow": allow, "reason": lifecycle_reason}
+
+lifecycle_reason := "ALLOWED" if {
+	allow
+} else := "INVALID_LIFECYCLE_ACTION" if {
+	not input.action in {"deactivate", "reactivate"}
+} else := "ACTOR_MISSING_LIFECYCLE_PERMISSION" if {
+	input.action == "deactivate"
+	not "DISABLE_EXTERNAL_USER" in input.actor.permissions
+} else := "ACTOR_MISSING_LIFECYCLE_PERMISSION" if {
+	input.action == "reactivate"
+	not "ENABLE_EXTERNAL_USER" in input.actor.permissions
+} else := "TARGET_USER_NOT_EXTERNAL" if {
+	not target_is_external
+} else := "LIFECYCLE_IDENTITY_MISSING" if {
+	not is_string(input.actor.entra_oid)
+} else := "LIFECYCLE_IDENTITY_MISSING" if {
+	not is_string(input.target.entra_oid)
+} else := "SELF_TARGET_NOT_ALLOWED" if {
+	not not_self
+} else := "LIFECYCLE_FIRM_SCOPE_DENIED" if {
+	not firm_scope
+} else := "TARGET_USER_NOT_DEACTIVATED" if {
+	input.action == "reactivate"
+	input.target.active != false
+} else := "REACTIVATION_NOT_ALLOWED_FOR_DEACTIVATION_TYPE" if {
+	input.action == "reactivate"
+	not reactivation_role_allowed
+} else := "POLICY_DENIED"
 
 allow if {
 	input.action == "deactivate"

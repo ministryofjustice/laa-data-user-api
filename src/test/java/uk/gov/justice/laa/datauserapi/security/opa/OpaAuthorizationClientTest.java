@@ -153,7 +153,7 @@ class OpaAuthorizationClientTest {
     void postsAuthorizationInputToTheOpaDecisionEndpoint() {
         RestClient.Builder builder = RestClient.builder().baseUrl("http://localhost:8181");
         MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
-        server.expect(requestTo("http://localhost:8181/v1/data/authz/allow"))
+        server.expect(requestTo("http://localhost:8181/v1/data/authz/decision"))
                 .andExpect(method(POST))
                 .andExpect(content().json("""
                         {
@@ -177,10 +177,11 @@ class OpaAuthorizationClientTest {
                           }
                         }
                         """))
-                .andRespond(withSuccess("{\"result\":true}", MediaType.APPLICATION_JSON));
+                .andRespond(withSuccess("{\"result\":{\"allow\":true,\"reason\":\"ALLOWED\"}}", MediaType.APPLICATION_JSON));
         OpaAuthorizationClient client = new OpaAuthorizationClient(builder.build());
 
-        assertThat(client.isAllowed(input())).isTrue();
+        assertThat(client.lifecycleDecision(input())).isEqualTo(
+                new OpaLifecycleDecision(true, OpaLifecycleDecision.Reason.ALLOWED));
         server.verify();
     }
 
@@ -203,16 +204,16 @@ class OpaAuthorizationClientTest {
         "[]",
         "[{\"result\":true}]"
     })
-    void rejectsNonBooleanOpaDecisions(String response) {
+    void rejectsMalformedLifecycleDecisions(String response) {
         RestClient.Builder builder = RestClient.builder().baseUrl("http://localhost:8181");
         MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
-        server.expect(requestTo("http://localhost:8181/v1/data/authz/allow"))
+        server.expect(requestTo("http://localhost:8181/v1/data/authz/decision"))
                 .andRespond(withSuccess(response, MediaType.APPLICATION_JSON));
         OpaAuthorizationClient client = new OpaAuthorizationClient(builder.build());
 
-        assertThatThrownBy(() -> client.isAllowed(input()))
+        assertThatThrownBy(() -> client.lifecycleDecision(input()))
                 .isInstanceOf(OpaUnavailableException.class)
-                .hasMessage("OPA authorization response did not contain a boolean decision");
+                .hasMessage("OPA lifecycle response contained an invalid decision");
         server.verify();
     }
 
@@ -220,11 +221,32 @@ class OpaAuthorizationClientTest {
     void returnsFalseForAnOpaDenial() {
         RestClient.Builder builder = RestClient.builder().baseUrl("http://localhost:8181");
         MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
-        server.expect(requestTo("http://localhost:8181/v1/data/authz/allow"))
-                .andRespond(withSuccess("{\"result\":false}", MediaType.APPLICATION_JSON));
+        server.expect(requestTo("http://localhost:8181/v1/data/authz/decision"))
+                .andRespond(withSuccess(
+                        "{\"result\":{\"allow\":false,\"reason\":\"TARGET_USER_NOT_DEACTIVATED\"}}", MediaType.APPLICATION_JSON));
         OpaAuthorizationClient client = new OpaAuthorizationClient(builder.build());
 
-        assertThat(client.isAllowed(input())).isFalse();
+        assertThat(client.lifecycleDecision(input())).isEqualTo(
+                new OpaLifecycleDecision(false, OpaLifecycleDecision.Reason.TARGET_USER_NOT_DEACTIVATED));
+        server.verify();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+        "{\"result\":{\"allow\":true,\"reason\":\"TARGET_USER_NOT_DEACTIVATED\"}}",
+        "{\"result\":{\"allow\":false,\"reason\":\"ALLOWED\"}}",
+        "{\"result\":{\"allow\":false,\"reason\":\"UNKNOWN\"}}",
+        "{\"result\":{\"allow\":false,\"reason\":null}}",
+        "{\"result\":{\"allow\":\"false\",\"reason\":\"POLICY_DENIED\"}}"
+    })
+    void rejectsUnsupportedOrInconsistentLifecycleDecisions(String response) {
+        RestClient.Builder builder = RestClient.builder().baseUrl("http://localhost:8181");
+        MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
+        server.expect(requestTo("http://localhost:8181/v1/data/authz/decision"))
+                .andRespond(withSuccess(response, MediaType.APPLICATION_JSON));
+
+        assertThatThrownBy(() -> new OpaAuthorizationClient(builder.build()).lifecycleDecision(input()))
+                .isInstanceOf(OpaUnavailableException.class);
         server.verify();
     }
 
@@ -233,11 +255,11 @@ class OpaAuthorizationClientTest {
     void rejectsInvalidJsonResponses(String response) {
         RestClient.Builder builder = RestClient.builder().baseUrl("http://localhost:8181");
         MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
-        server.expect(requestTo("http://localhost:8181/v1/data/authz/allow"))
+        server.expect(requestTo("http://localhost:8181/v1/data/authz/decision"))
                 .andRespond(withSuccess(response, MediaType.APPLICATION_JSON));
         OpaAuthorizationClient client = new OpaAuthorizationClient(builder.build());
 
-        assertThatThrownBy(() -> client.isAllowed(input()))
+        assertThatThrownBy(() -> client.lifecycleDecision(input()))
                 .isInstanceOf(OpaUnavailableException.class);
         server.verify();
     }
@@ -246,11 +268,11 @@ class OpaAuthorizationClientTest {
     void reportsOpaServerErrorsAsUnavailable() {
         RestClient.Builder builder = RestClient.builder().baseUrl("http://localhost:8181");
         MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
-        server.expect(requestTo("http://localhost:8181/v1/data/authz/allow"))
+        server.expect(requestTo("http://localhost:8181/v1/data/authz/decision"))
                 .andRespond(withServerError());
         OpaAuthorizationClient client = new OpaAuthorizationClient(builder.build());
 
-        assertThatThrownBy(() -> client.isAllowed(input()))
+        assertThatThrownBy(() -> client.lifecycleDecision(input()))
                 .isInstanceOf(OpaUnavailableException.class)
                 .hasMessage("OPA authorization request failed");
         server.verify();
@@ -285,7 +307,8 @@ class OpaAuthorizationClientTest {
                           "input": {
                             "actor": {
                               "user_type": "EXTERNAL",
-                              "active_external_profile": true
+                              "active_external_profile": true,
+                              "multi_firm_user": true
                             },
                             "target": {
                               "exists": true,
@@ -350,7 +373,7 @@ class OpaAuthorizationClientTest {
             setActiveProfileInput() {
         return new uk.gov.justice.laa.datauserapi.security.opa.setactiveprofile.SetActiveProfileOpaInput(
                 new uk.gov.justice.laa.datauserapi.security.opa.setactiveprofile.SetActiveProfileOpaInput.Actor(
-                        "EXTERNAL", true),
+                        "EXTERNAL", true, true),
                 new uk.gov.justice.laa.datauserapi.security.opa.setactiveprofile.SetActiveProfileOpaInput.Target(
                         true, true, true, "EXTERNAL"));
     }

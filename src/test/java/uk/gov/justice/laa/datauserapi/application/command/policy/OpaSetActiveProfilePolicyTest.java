@@ -35,6 +35,7 @@ class OpaSetActiveProfilePolicyTest {
         AuthenticatedEntraUser actor = AuthenticatedEntraUser.builder()
                 .id(ownerId)
                 .activeProfile(activeExternalProfile)
+                .multiFirmUser(true)
                 .userProfiles(Set.of(activeExternalProfile, requestedProfile))
                 .build();
         when(opaAuthorizationClient.setActiveProfileAllowed(any())).thenReturn(true);
@@ -42,7 +43,7 @@ class OpaSetActiveProfilePolicyTest {
         assertThat(policy.evaluate(context, actor).granted()).isTrue();
 
         verify(opaAuthorizationClient).setActiveProfileAllowed(new SetActiveProfileOpaInput(
-                new SetActiveProfileOpaInput.Actor("EXTERNAL", true),
+                new SetActiveProfileOpaInput.Actor("EXTERNAL", true, true),
                 new SetActiveProfileOpaInput.Target(true, true, true, "EXTERNAL")));
     }
 
@@ -70,10 +71,10 @@ class OpaSetActiveProfilePolicyTest {
                 .build();
         when(opaAuthorizationClient.setActiveProfileAllowed(any())).thenReturn(true);
 
-        assertThat(policy.evaluateCurrentState(context, actor, true).granted()).isTrue();
+        assertThat(policy.evaluateCurrentState(context, actor, true, true).granted()).isTrue();
 
         verify(opaAuthorizationClient).setActiveProfileAllowed(new SetActiveProfileOpaInput(
-                new SetActiveProfileOpaInput.Actor(null, true),
+                new SetActiveProfileOpaInput.Actor(null, true, true),
                 new SetActiveProfileOpaInput.Target(true, true, true, "EXTERNAL")));
     }
 }
