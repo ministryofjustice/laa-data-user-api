@@ -119,6 +119,22 @@ class RoleChangeNotificationServiceTest {
     }
 
     @Test
+    void sendsEmptyRolesWithUniqueRoleChangeDeduplicationId() {
+        when(registry.getSqsQueueUrl(APP)).thenReturn(Optional.of(QUEUE));
+        when(registry.getSqsClient(APP)).thenReturn(Optional.of(sqsClient));
+        when(sqsClient.sendMessage(any(SendMessageRequest.class)))
+                .thenReturn(SendMessageResponse.builder().messageId("m").build());
+        UUID notificationId = UUID.randomUUID();
+
+        service.sendRoleChangeMessage(snapshot(), APP, Set.of(), LocalDateTime.of(2026, 1, 1, 0, 0), notificationId);
+
+        ArgumentCaptor<SendMessageRequest> captor = ArgumentCaptor.forClass(SendMessageRequest.class);
+        verify(sqsClient).sendMessage(captor.capture());
+        assertThat(captor.getValue().messageBody()).contains("\"responsibilityKey\":[]");
+        assertThat(captor.getValue().messageDeduplicationId()).isEqualTo(notificationId.toString());
+    }
+
+    @Test
     void omitsVendorNumberForInternalUser() {
         profile.setUserType(UserType.INTERNAL);
         when(registry.getSqsQueueUrl(APP)).thenReturn(Optional.of(QUEUE));

@@ -81,6 +81,41 @@ class GlobalExceptionHandlerTest {
     }
 
     @Test
+    void roleManagementValidationMapsToUnprocessableEntity() {
+        var response = handler.handleRoleManagementValidation(new RoleManagementValidationException(), request);
+
+        assertEquals(HttpStatus.UNPROCESSABLE_ENTITY, response.getStatusCode());
+        assertEquals(422, response.getBody().status());
+    }
+
+    @Test
+    void roleManagementMalformedSelectionMapsToBadRequest() {
+        var response = handler.handleRoleManagementRequest(new RoleManagementRequestException(), request);
+
+        assertEquals(HttpStatus.BAD_REQUEST, response.getStatusCode());
+        assertEquals(400, response.getBody().status());
+    }
+
+    @Test
+    void roleManagementOwnershipChangeMapsToGenericConflict() {
+        UUID profileId = UUID.randomUUID();
+        var response = handler.handleRoleManagementOwnershipChanged(
+                new RoleManagementOwnershipChangedException(profileId), request);
+
+        assertEquals(HttpStatus.CONFLICT, response.getStatusCode());
+        assertEquals("The request conflicts with the current resource state.", response.getBody().detail());
+        assertThat(response.getBody().detail()).doesNotContain(profileId.toString());
+    }
+
+    @Test
+    void roleManagementMissingProfileMapsToNotFound() {
+        var response = handler.handleNotFound(
+                new RoleManagementProfileNotFoundException(UUID.randomUUID()), request);
+
+        assertEquals(HttpStatus.NOT_FOUND, response.getStatusCode());
+    }
+
+    @Test
     void createUserSystemFailureIsLoggedAtError() {
         var response = handler.handleCreateUser(
                 new CreateUserException(CreateUserException.Reason.IDENTITY_PROVIDER_FAILURE,
