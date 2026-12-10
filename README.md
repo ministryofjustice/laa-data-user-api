@@ -110,6 +110,27 @@ also including `BOTH` roles). `/role-restrictions` is paged (`page_number` from 
 restrictions whose assigning and assignable roles are both in active applications; its `app_id` filter and the app
 fields of each item refer to the role being assigned. Lists are capped at 100 applications and 500 roles.
 
+`POST /api/v1/commands/role-assignments/update-restrictions` requires the `user_data.admin` scope and
+`EDIT_LAA_APP_ROLE_ASSIGN_RESTRICTIONS`, declared on `UpdateRoleAssignmentRestrictionsCommand` and enforced by the
+same `@RequiresPermission` ArchUnit-checked mechanism as every other command. `assigningRoleIds` is the complete
+replacement set of roles allowed to assign `assignableRoleId`; an omitted or empty list clears all restrictions for
+that role. Both the assignable role and every assigning role must exist and belong to an active application
+(`AppRoleNotFoundException`, `404`), otherwise the whole request is rejected and the existing restrictions are left
+unchanged. A role cannot be made to assign itself, directly or transitively through existing restrictions
+(`ROLE_ASSIGNMENT_CYCLE`/`SELF_ASSIGNING_ROLE`, `400`); an assigning role whose `userTypeRestriction` is disjoint
+from the assignable role's is also rejected (`CONFLICTING_USER_TYPE_RESTRICTION`, `400`). All validation runs before
+any write, so the update is all-or-nothing and never touches existing profile role assignments. The replacement
+runs in a single transaction; a request that results in the same restriction set as before is a no-op and is not
+logged as a change. Actual restriction changes are logged with the assignable role, the resulting assigning role
+set and the acting user for audit/compliance review. `RoleAssignmentRestrictionCommandService` first acquires a
+global `pg_advisory_xact_lock` keyed on a fixed constant (`RoleAssignmentCommandRepository.lockRestrictionsUpdate`,
+the same native-query advisory-lock pattern as `UserCreationRepository`'s email lock), so every restriction update
+is fully serialized against every other one; this prevents a cycle being assembled from several concurrent
+requests whose individually touched roles don't overlap, which row-level locking on only the touched roles cannot
+catch. It then locks every touched `AppRole` row (target plus every requested assigning role, in one ordered
+query) before any validation read, so concurrent updates to the same target can't commit the union of both
+requested sets.
+
 The User Access Audit CSV export (`GET /api/v1/queries/audit/users/export`) is read-only and requires the
 stricter `user_data.admin` scope (an ArchUnit exception to the usual `user_data.read` requirement for query
 controllers, since it is accepted as a superset of read) plus `EXPORT_AUDIT_DATA`, authorised via

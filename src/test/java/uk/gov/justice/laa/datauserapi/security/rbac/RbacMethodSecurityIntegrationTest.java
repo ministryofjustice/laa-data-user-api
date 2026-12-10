@@ -25,8 +25,10 @@ import uk.gov.justice.laa.datauserapi.application.command.handler.CommandHandler
 import uk.gov.justice.laa.datauserapi.application.command.handler.DeactivateUserHandler;
 import uk.gov.justice.laa.datauserapi.application.command.handler.ReactivateUserHandler;
 import uk.gov.justice.laa.datauserapi.application.command.handler.TriggerCcmsRoleSyncHandler;
+import uk.gov.justice.laa.datauserapi.application.command.handler.UpdateRoleAssignmentRestrictionsHandler;
 import uk.gov.justice.laa.datauserapi.application.command.service.CcmsRoleSyncService;
 import uk.gov.justice.laa.datauserapi.application.command.service.ReactivateUserService;
+import uk.gov.justice.laa.datauserapi.application.command.service.RoleAssignmentRestrictionCommandService;
 import uk.gov.justice.laa.datauserapi.application.command.handler.UpdateUserDetailsHandler;
 import uk.gov.justice.laa.datauserapi.application.command.handler.UpdateUserProfileOfficesHandler;
 import uk.gov.justice.laa.datauserapi.application.command.handler.UpdateUserProfileUnrestrictedOfficesHandler;
@@ -57,6 +59,7 @@ import uk.gov.justice.laa.datauserapi.application.command.useraccount.BulkDeacti
 import uk.gov.justice.laa.datauserapi.application.command.useraccount.DeactivateUserCommand;
 import uk.gov.justice.laa.datauserapi.application.command.useraccount.DeleteUserCommand;
 import uk.gov.justice.laa.datauserapi.application.command.useraccount.ReactivateUserCommand;
+import uk.gov.justice.laa.datauserapi.application.command.approle.UpdateRoleAssignmentRestrictionsCommand;
 import uk.gov.justice.laa.datauserapi.application.command.ccms.TriggerCcmsRoleSyncCommand;
 import uk.gov.justice.laa.datauserapi.application.command.userprofile.RefreshSilasStatusCommand;
 import uk.gov.justice.laa.datauserapi.application.command.userprofile.UpdateUserProfileOfficesCommand;
@@ -164,7 +167,7 @@ class RbacMethodSecurityIntegrationTest {
     @EnableTransactionManagement(proxyTargetClass = true)
     @Import({RbacMethodSecurityConfig.class, UpdateUserDetailsHandler.class,
         UpdateUserProfileOfficesHandler.class, UpdateUserProfileUnrestrictedOfficesHandler.class,
-        ReactivateUserHandler.class, TriggerCcmsRoleSyncHandler.class})
+        ReactivateUserHandler.class, TriggerCcmsRoleSyncHandler.class, UpdateRoleAssignmentRestrictionsHandler.class})
     static class TestConfig {
         @Bean
         PlatformTransactionManager transactionManager() {
@@ -219,6 +222,11 @@ class RbacMethodSecurityIntegrationTest {
         @Bean
         CcmsRoleSyncService ccmsRoleSyncService() {
             return mock(CcmsRoleSyncService.class);
+        }
+
+        @Bean
+        RoleAssignmentRestrictionCommandService roleAssignmentRestrictionCommandService() {
+            return mock(RoleAssignmentRestrictionCommandService.class);
         }
 
         @Bean
@@ -318,6 +326,11 @@ class RbacMethodSecurityIntegrationTest {
         }
 
         @Bean
+        FakeUpdateRoleAssignmentRestrictionsHandler fakeUpdateRoleAssignmentRestrictionsHandler() {
+            return new FakeUpdateRoleAssignmentRestrictionsHandler();
+        }
+
+        @Bean
         FakeUpdateOfficesHandler fakeUpdateOfficesHandler() {
             return new FakeUpdateOfficesHandler();
         }
@@ -356,6 +369,14 @@ class RbacMethodSecurityIntegrationTest {
         @Override
         public CommandResult handle(RefreshSilasStatusCommand command, AuthenticatedEntraUser actor) {
             return CommandResult.success("refresh");
+        }
+    }
+
+    static class FakeUpdateRoleAssignmentRestrictionsHandler
+            implements CommandHandler<UpdateRoleAssignmentRestrictionsCommand, CommandResult> {
+        @Override
+        public CommandResult handle(UpdateRoleAssignmentRestrictionsCommand command, AuthenticatedEntraUser actor) {
+            return CommandResult.success("restrictions");
         }
     }
 
@@ -444,10 +465,19 @@ class RbacMethodSecurityIntegrationTest {
     private FakeRefreshHandler refreshHandler;
 
     @Autowired
+    private FakeUpdateRoleAssignmentRestrictionsHandler updateRoleAssignmentRestrictionsHandler;
+
+    @Autowired
     private TriggerCcmsRoleSyncHandler ccmsRoleSyncHandler;
 
     @Autowired
     private CcmsRoleSyncService ccmsRoleSyncService;
+
+    @Autowired
+    private UpdateRoleAssignmentRestrictionsHandler realUpdateRoleAssignmentRestrictionsHandler;
+
+    @Autowired
+    private RoleAssignmentRestrictionCommandService roleAssignmentRestrictionCommandService;
 
     @Autowired
     private FakeUpdateOfficesHandler officesHandler;
@@ -920,6 +950,20 @@ class RbacMethodSecurityIntegrationTest {
     }
 
     @Test
+    void updateRoleAssignmentRestrictionsRequiresItsPermission() {
+        authenticate();
+        UpdateRoleAssignmentRestrictionsCommand command = UpdateRoleAssignmentRestrictionsCommand.builder()
+                .assignableRoleId(UUID.randomUUID())
+                .assigningRoleIds(Set.of())
+                .build();
+
+        assertThatThrownBy(() -> updateRoleAssignmentRestrictionsHandler.handle(command, RbacTestActors.actorWith()))
+                .isInstanceOf(AccessDeniedException.class);
+        assertThat(updateRoleAssignmentRestrictionsHandler.handle(command,
+                RbacTestActors.actorWith(Permission.EDIT_LAA_APP_ROLE_ASSIGN_RESTRICTIONS)).success()).isTrue();
+    }
+
+    @Test
     void ccmsRoleSyncRequiresItsPermission() {
         authenticate();
         TriggerCcmsRoleSyncCommand command = new TriggerCcmsRoleSyncCommand();
@@ -932,6 +976,28 @@ class RbacMethodSecurityIntegrationTest {
         AuthenticatedEntraUser actor = RbacTestActors.actorWith(Permission.TRIGGER_CCMS_ROLE_SYNC);
         assertThat(ccmsRoleSyncHandler.handle(command, actor).success()).isTrue();
         verify(service).sync(actor.entraOid());
+    }
+
+    @Test
+    void realUpdateRoleAssignmentRestrictionsHandlerRequiresItsPermission() {
+        authenticate();
+        UpdateRoleAssignmentRestrictionsCommand command = UpdateRoleAssignmentRestrictionsCommand.builder()
+                .assignableRoleId(UUID.randomUUID())
+                .assigningRoleIds(Set.of())
+                .build();
+        RoleAssignmentRestrictionCommandService service =
+                AopTestUtils.getUltimateTargetObject(roleAssignmentRestrictionCommandService);
+
+        assertThatThrownBy(() -> realUpdateRoleAssignmentRestrictionsHandler.handle(command, RbacTestActors.actorWith()))
+                .isInstanceOf(AccessDeniedException.class);
+        verifyNoInteractions(service);
+
+        AuthenticatedEntraUser actor = RbacTestActors.actorWith(Permission.EDIT_LAA_APP_ROLE_ASSIGN_RESTRICTIONS);
+        CommandResult expected = CommandResult.success("Updated role assignment restrictions");
+        when(service.updateRestrictions(command, actor)).thenReturn(expected);
+
+        assertThat(realUpdateRoleAssignmentRestrictionsHandler.handle(command, actor)).isEqualTo(expected);
+        verify(service).updateRestrictions(command, actor);
     }
 
     @Test
