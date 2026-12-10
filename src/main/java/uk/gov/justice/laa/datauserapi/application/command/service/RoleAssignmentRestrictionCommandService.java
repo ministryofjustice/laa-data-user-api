@@ -52,10 +52,6 @@ public class RoleAssignmentRestrictionCommandService {
 
     @Transactional
     public CommandResult updateRestrictions(UpdateRoleAssignmentRestrictionsCommand command, AuthenticatedEntraUser actor) {
-        /**
-        * Serialise every restriction update against every other one before reading any state, so a cycle
-        * cannot be assembled from concurrent requests whose touched role sets are individually disjoint.
-        */
         roleAssignmentCommandRepository.lockRestrictionsUpdate();
 
         UUID targetId = command.assignableRoleId();
