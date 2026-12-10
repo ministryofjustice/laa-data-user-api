@@ -115,8 +115,7 @@ validated before persistence, so a negative ordinal, a duplicate identical `appI
 same `appId` mapped to conflicting ordinals, or an unknown `appId` all return `400`/`404` with no
 changes made; the same ordinal may still be reused across different `appId`s. Both endpoints return
 `200` with `CommandResult` on success, and subsequent app catalogue reads reflect the change.
-`EDIT_LAA_APP_METADATA` is defined in the `Permission` enum and enforced here but does not yet have a
-corresponding entry in the permission catalogue documentation; that gap is tracked separately.
+`EDIT_LAA_APP_METADATA` is defined in the `Permission` enum.
 
 ---
 
