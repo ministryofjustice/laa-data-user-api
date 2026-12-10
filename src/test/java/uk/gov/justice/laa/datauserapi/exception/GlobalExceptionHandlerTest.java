@@ -137,6 +137,66 @@ class GlobalExceptionHandlerTest {
     }
 
     @Test
+    void profileCreationConflictHidesIdentifiersAndLogsAtWarn() {
+        var response = handler.handleUserProfileCreationConflict(
+                new UserProfileCreationConflictException(
+                        UserProfileCreationConflictException.Reason.DUPLICATE_PROFILE), request);
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
+        assertProblemContentType(response);
+        assertThat(response.getBody().detail()).isEqualTo(
+                "The request conflicts with the current resource state.");
+        assertThat(response.getBody().detail()).doesNotContain("DUPLICATE_PROFILE");
+        assertThat(appender.list).singleElement().satisfies(event -> {
+            assertThat(event.getLevel()).isEqualTo(ch.qos.logback.classic.Level.WARN);
+            assertThat(event.getArgumentArray()).extracting(Object::toString)
+                    .contains("exception_group=user_profile_creation_conflict",
+                            "exception_reason=duplicate_profile");
+        });
+    }
+
+    @Test
+    void profileAssignmentFailureHidesValidationDetails() {
+        var response = handler.handleUserProfileAssignment(
+                new UserProfileAssignmentException(UserProfileAssignmentException.Reason.OFFICE_OUTSIDE_FIRM),
+                request);
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.UNPROCESSABLE_ENTITY);
+        assertProblemContentType(response);
+        assertThat(response.getBody().detail())
+                .isEqualTo("One or more role or office assignments are invalid.");
+        assertThat(response.getBody().detail()).doesNotContain("OFFICE_OUTSIDE_FIRM");
+        assertThat(appender.list).singleElement().satisfies(event ->
+                assertThat(event.getLevel()).isEqualTo(ch.qos.logback.classic.Level.WARN));
+    }
+
+    @ParameterizedTest
+    @EnumSource(TechServicesRoleAssignmentException.Reason.class)
+    void techServicesRoleUpdateFailureReturnsSafeDownstreamResponse(
+            TechServicesRoleAssignmentException.Reason reason) {
+        HttpStatus status = switch (reason) {
+            case DOWNSTREAM_TIMEOUT -> HttpStatus.GATEWAY_TIMEOUT;
+            case DOWNSTREAM_UNAVAILABLE -> HttpStatus.SERVICE_UNAVAILABLE;
+            case UNEXPECTED_RESPONSE -> HttpStatus.BAD_GATEWAY;
+        };
+        var failure = new TechServicesRoleAssignmentException(status, reason,
+                new IllegalStateException("private user and security group details"));
+
+        var response = handler.handleTechServicesRoleAssignmentFailure(failure, request);
+
+        assertThat(response.getStatusCode()).isEqualTo(status);
+        assertProblemContentType(response);
+        assertThat(response.getBody().detail())
+                .doesNotContain("private", "user", "security group", reason.name());
+        assertThat(appender.list).singleElement().satisfies(event -> {
+            assertThat(event.getLevel()).isEqualTo(ch.qos.logback.classic.Level.ERROR);
+            assertThat(event.getArgumentArray()).extracting(Object::toString)
+                    .contains("exception_group=tech_services_role_assignment",
+                            "exception_reason=" + reason.name().toLowerCase(java.util.Locale.ROOT));
+        });
+    }
+
+    @Test
     void unsupportedContentTypeLogsExceptionFields() {
         var failure = new HttpMediaTypeNotSupportedException(MediaType.TEXT_PLAIN, List.of(MediaType.APPLICATION_JSON));
 

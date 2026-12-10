@@ -6,7 +6,9 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import uk.gov.justice.laa.datauserapi.application.command.handler.UpdateUserProfileOfficesHandler;
 import uk.gov.justice.laa.datauserapi.application.command.handler.UpdateUserProfileUnrestrictedOfficesHandler;
+import uk.gov.justice.laa.datauserapi.application.command.handler.CreateUserProfileHandler;
 import uk.gov.justice.laa.datauserapi.application.command.mapper.UpdateUserProfileOfficesMapper;
+import uk.gov.justice.laa.datauserapi.application.command.mapper.CreateUserProfileMapper;
 import uk.gov.justice.laa.datauserapi.application.command.userprofile.UpdateUserProfileOfficesCommand;
 import uk.gov.justice.laa.datauserapi.application.command.userprofile.UpdateUserProfileUnrestrictedOfficesCommand;
 import uk.gov.justice.laa.datauserapi.contracts.request.UpdateUserProfileOfficesRequest;
@@ -45,6 +47,12 @@ class UserProfileCommandControllerTest {
     private UpdateUserProfileOfficesMapper mapper;
 
     @MockitoBean
+    private CreateUserProfileHandler createUserProfileHandler;
+
+    @MockitoBean
+    private CreateUserProfileMapper createUserProfileMapper;
+
+    @MockitoBean
     private JwtToAuthenticatedEntraUserConverter converter;
 
     @MockitoBean
@@ -55,7 +63,8 @@ class UserProfileCommandControllerTest {
     @BeforeEach
     void setUp() {
         controller = new UserProfileCommandController(
-                updateUserProfileOfficesHandler, mapper, updateUserProfileUnrestrictedOfficesHandler);
+                updateUserProfileOfficesHandler, mapper, updateUserProfileUnrestrictedOfficesHandler,
+                createUserProfileHandler, createUserProfileMapper);
     }
 
     @Test

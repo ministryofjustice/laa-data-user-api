@@ -911,9 +911,41 @@ paths:
         '403':
           $ref: '#/components/responses/Forbidden'
         '404':
-          $ref: '#/components/responses/NotFound'
+          description: The target firm does not exist.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetail'
         '409':
-          $ref: '#/components/responses/Conflict'
+          description: The target user is not multi-firm or already has a profile for this firm.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetail'
+        '422':
+          description: One or more initial role or office assignments are invalid (user-type, firm-type or office rules).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetail'
+        '502':
+          description: Tech Services returned an unexpected response.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetail'
+        '503':
+          description: Tech Services is unavailable.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetail'
+        '504':
+          description: Tech Services did not respond in time.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetail'
 
   /api/v1/commands/user-profiles/assign-app-roles:
     post:
@@ -2288,12 +2320,14 @@ components:
     CreateUserProfileCommand:
       type: object
       required: [userEntraObjectId, firmId]
+      description: Creates another external profile for an existing multi-firm user. The active profile is not changed. appRoleIds and officeIds are optional; unrestrictedOfficeAccess cannot be combined with officeIds.
       properties:
         userEntraObjectId:
           type: string
           format: uuid
         firmId:
           type: string
+          format: uuid
         unrestrictedOfficeAccess:
           type: boolean
         appRoleIds:
@@ -2307,6 +2341,7 @@ components:
           maxItems: 100
           items:
             type: string
+            format: uuid
 
     CreateUserProfileResult:
       allOf:

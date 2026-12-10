@@ -1,0 +1,178 @@
+package uk.gov.justice.laa.datauserapi.application.command.service;
+
+import static net.logstash.logback.argument.StructuredArguments.kv;
+
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.stereotype.Service;
+import uk.gov.justice.laa.datauserapi.application.command.shared.repository.AppRoleCommandRepository;
+import uk.gov.justice.laa.datauserapi.application.command.shared.repository.EntraUserCommandRepository;
+import uk.gov.justice.laa.datauserapi.application.command.shared.repository.FirmCommandRepository;
+import uk.gov.justice.laa.datauserapi.application.command.shared.repository.OfficeCommandRepository;
+import uk.gov.justice.laa.datauserapi.application.command.shared.repository.UserProfileCommandRepository;
+import uk.gov.justice.laa.datauserapi.application.command.userprofile.CreateUserProfileCommand;
+import uk.gov.justice.laa.datauserapi.contracts.domain.FirmType;
+import uk.gov.justice.laa.datauserapi.contracts.domain.UserType;
+import uk.gov.justice.laa.datauserapi.contracts.response.CreateUserProfileResult;
+import uk.gov.justice.laa.datauserapi.client.ts.TechServicesClient;
+import uk.gov.justice.laa.datauserapi.dto.AuthenticatedEntraUser;
+import uk.gov.justice.laa.datauserapi.entity.App;
+import uk.gov.justice.laa.datauserapi.entity.AppRole;
+import uk.gov.justice.laa.datauserapi.entity.EntraUser;
+import uk.gov.justice.laa.datauserapi.entity.Firm;
+import uk.gov.justice.laa.datauserapi.entity.Office;
+import uk.gov.justice.laa.datauserapi.entity.UserProfile;
+import uk.gov.justice.laa.datauserapi.exception.FirmNotFoundException;
+import uk.gov.justice.laa.datauserapi.exception.UserNotFoundException;
+import uk.gov.justice.laa.datauserapi.exception.UserProfileAssignmentException;
+import uk.gov.justice.laa.datauserapi.exception.UserProfileCreationConflictException;
+
+import java.util.Arrays;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+import java.util.UUID;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
+
+@Slf4j
+@Service
+public class CreateUserProfileService {
+
+    private final EntraUserCommandRepository userRepository;
+    private final UserProfileCommandRepository profileRepository;
+    private final FirmCommandRepository firmRepository;
+    private final AppRoleCommandRepository appRoleRepository;
+    private final OfficeCommandRepository officeRepository;
+    private final TechServicesClient techServicesClient;
+    private final CreateUserProfilePersistenceService persistenceService;
+
+    public CreateUserProfileService(
+            EntraUserCommandRepository userRepository,
+            UserProfileCommandRepository profileRepository,
+            FirmCommandRepository firmRepository,
+            AppRoleCommandRepository appRoleRepository,
+            OfficeCommandRepository officeRepository,
+            TechServicesClient techServicesClient,
+            CreateUserProfilePersistenceService persistenceService) {
+        this.userRepository = userRepository;
+        this.profileRepository = profileRepository;
+        this.firmRepository = firmRepository;
+        this.appRoleRepository = appRoleRepository;
+        this.officeRepository = officeRepository;
+        this.techServicesClient = techServicesClient;
+        this.persistenceService = persistenceService;
+    }
+
+    /**
+     * Validates read-only, updates Tech Services, then saves locally in a short transaction. No database
+     * locks are held during the remote call. If the local save fails after Tech Services succeeded the
+     * profile is not created and the failure is logged for reconciliation, which is an accepted risk.
+     */
+    public CreateUserProfileResult create(CreateUserProfileCommand command, AuthenticatedEntraUser actor) {
+        EntraUser user = userRepository.findByEntraOid(command.userEntraObjectId().toString())
+                .orElseThrow(() -> new UserNotFoundException(command.userEntraObjectId()));
+        if (!user.isMultiFirmUser()) {
+            throw new UserProfileCreationConflictException(
+                    UserProfileCreationConflictException.Reason.USER_NOT_MULTI_FIRM);
+        }
+
+        Firm firm = firmRepository.findById(command.firmId())
+                .filter(candidate -> Boolean.TRUE.equals(candidate.getEnabled()))
+                .orElseThrow(() -> new FirmNotFoundException(command.firmId().toString()));
+        List<UserProfile> existingProfiles = profileRepository.findProfilesWithRolesByUserId(user.getId());
+        if (existingProfiles.stream().anyMatch(profile -> profile.getFirm() != null
+                && command.firmId().equals(profile.getFirm().getId()))) {
+            throw new UserProfileCreationConflictException(
+                    UserProfileCreationConflictException.Reason.DUPLICATE_PROFILE);
+        }
+
+        List<AppRole> roles = loadAndValidateRoles(command, firm);
+        loadAndValidateOffices(command, firm);
+
+        if (roles.isEmpty()) {
+            return persistenceService.save(command, actor.entraOid());
+        }
+        Set<String> securityGroupIds = Stream.concat(
+                        existingProfiles.stream()
+                                .filter(profile -> profile.getAppRoles() != null)
+                                .flatMap(profile -> profile.getAppRoles().stream()),
+                        roles.stream())
+                .map(AppRole::getApp)
+                .map(App::getSecurityGroupOid)
+                .collect(Collectors.toSet());
+        techServicesClient.updateRoleAssignment(user.getEntraOid(), securityGroupIds);
+        try {
+            return persistenceService.save(command, actor.entraOid());
+        } catch (RuntimeException ex) {
+            log.error("Tech Services roles were updated but the local profile was not saved",
+                    kv("event", "tech_services_role_sync_reconciliation_required"),
+                    kv("userEntraObjectId", command.userEntraObjectId()),
+                    kv("firmId", command.firmId()),
+                    kv("securityGroupCount", securityGroupIds.size()), ex);
+            throw ex;
+        }
+    }
+
+    private List<AppRole> loadAndValidateRoles(CreateUserProfileCommand command, Firm firm) {
+        List<UUID> roleIds = command.appRoleIds() == null ? List.of() : command.appRoleIds();
+        if (roleIds.isEmpty()) {
+            return List.of();
+        }
+        Set<UUID> uniqueRoleIds = new HashSet<>(roleIds);
+        if (uniqueRoleIds.size() != roleIds.size()) {
+            throw new UserProfileAssignmentException(UserProfileAssignmentException.Reason.INVALID_ROLE);
+        }
+
+        List<AppRole> roles = appRoleRepository.findAllWithAppsByIdIn(uniqueRoleIds);
+        if (roles.size() != uniqueRoleIds.size()
+                || roles.stream().anyMatch(role -> role.getApp() == null || !role.getApp().isEnabled())) {
+            throw new UserProfileAssignmentException(UserProfileAssignmentException.Reason.INVALID_ROLE);
+        }
+
+        for (AppRole role : roles) {
+            if (!allows(role.getUserTypeRestriction(), UserType.EXTERNAL)) {
+                throw new UserProfileAssignmentException(
+                        UserProfileAssignmentException.Reason.ROLE_USER_TYPE_RESTRICTION);
+            }
+            if (!allows(role.getFirmTypeRestriction(), firm.getType())) {
+                throw new UserProfileAssignmentException(
+                        UserProfileAssignmentException.Reason.ROLE_FIRM_TYPE_RESTRICTION);
+            }
+            if (role.getApp().getSecurityGroupOid() == null || role.getApp().getSecurityGroupOid().isBlank()) {
+                throw new UserProfileAssignmentException(UserProfileAssignmentException.Reason.INVALID_ROLE);
+            }
+        }
+
+        return roles;
+    }
+
+    private Set<Office> loadAndValidateOffices(CreateUserProfileCommand command, Firm firm) {
+        List<UUID> officeIds = command.officeIds() == null ? List.of() : command.officeIds();
+        Set<UUID> uniqueOfficeIds = new HashSet<>(officeIds);
+        if (uniqueOfficeIds.size() != officeIds.size()) {
+            throw new UserProfileAssignmentException(UserProfileAssignmentException.Reason.INVALID_OFFICE);
+        }
+        if (Boolean.TRUE.equals(command.unrestrictedOfficeAccess()) && !officeIds.isEmpty()) {
+            throw new UserProfileAssignmentException(
+                    UserProfileAssignmentException.Reason.CONFLICTING_OFFICE_ACCESS);
+        }
+        Set<Office> offices = new HashSet<>(officeRepository.findAllById(uniqueOfficeIds));
+        if (offices.size() != uniqueOfficeIds.size()) {
+            throw new UserProfileAssignmentException(UserProfileAssignmentException.Reason.INVALID_OFFICE);
+        }
+        if (offices.stream().anyMatch(office -> office.getFirm() == null
+                || !firm.getId().equals(office.getFirm().getId()))) {
+            throw new UserProfileAssignmentException(
+                    UserProfileAssignmentException.Reason.OFFICE_OUTSIDE_FIRM);
+        }
+        return offices;
+    }
+
+    private boolean allows(UserType[] restrictions, UserType type) {
+        return restrictions == null || restrictions.length == 0 || Arrays.asList(restrictions).contains(type);
+    }
+
+    private boolean allows(FirmType[] restrictions, FirmType type) {
+        return restrictions == null || restrictions.length == 0 || Arrays.asList(restrictions).contains(type);
+    }
+}
