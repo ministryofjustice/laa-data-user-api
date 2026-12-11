@@ -120,6 +120,11 @@ security groups in Tech Services. With no role IDs the operation is database-onl
 legacy-sync roles trigger CCMS synchronization asynchronously after the profile transaction commits;
 failed or rejected sync work leaves `last_sync_successful=false` for the existing retry flow.
 
+`POST /api/v1/commands/user-profiles/delete` accepts `userEntraObjectId` and `userProfileId` and
+requires the `user_data.admin` scope and the corresponding profile delegation permission.
+The operation currently returns `503` after authorisation and does not delete a profile: coordinated
+Tech Services updates, active-profile replacement and CCMS removal have not yet been implemented.
+
 The app and role catalogue queries (`GET /api/v1/queries/apps`, `/apps/{appId}`, `/apps/{appId}/roles`,
 `/app-roles/{appRoleId}` and `/role-restrictions`) are read-only and require `user_data.read`. Every query message
 implements `AppCatalogueQuery` and declares `@RequiresPermission(Permission.VIEW_LAA_APP_METADATA)`, which an ArchUnit

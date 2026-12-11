@@ -219,6 +219,21 @@ public class GlobalExceptionHandler {
         return problemResponse(HttpStatus.CONFLICT, problem);
     }
 
+    @ExceptionHandler(DeleteUserProfileUnavailableException.class)
+    public ResponseEntity<ProblemDetail> handleDeleteUserProfileUnavailable(
+            DeleteUserProfileUnavailableException ex, HttpServletRequest request) {
+        log.error("User profile deletion is unavailable",
+                kv("event", "user_profile_deletion_unavailable"), kv("requestUri", request.getRequestURI()), ex);
+        ProblemDetail problem = new ProblemDetail(
+                URI.create("https://silas.laa.gov.uk/errors/503"),
+                HttpStatus.SERVICE_UNAVAILABLE.getReasonPhrase(),
+                HttpStatus.SERVICE_UNAVAILABLE.value(),
+                "The operation is currently unavailable.",
+                URI.create(request.getRequestURI()),
+                null);
+        return problemResponse(HttpStatus.SERVICE_UNAVAILABLE, problem);
+    }
+
     @ExceptionHandler(UserProfileAssignmentException.class)
     public ResponseEntity<ProblemDetail> handleUserProfileAssignment(
             UserProfileAssignmentException ex, HttpServletRequest request) {
