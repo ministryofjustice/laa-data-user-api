@@ -36,6 +36,11 @@ repositories {
 }
 
 dependencyManagement {
+    imports {
+        // Snyk: Netty HTTP/3 and QUIC vulnerabilities
+        mavenBom 'io.netty:netty-bom:4.2.22.Final'
+    }
+
     dependencies {
         // CVE-2026-76183
         dependencySet(group: 'org.apache.tomcat.embed', version: '11.0.29') {
@@ -46,6 +51,12 @@ dependencyManagement {
 
         // SNYK-JAVA-IONETTY-21755444
         dependency 'io.netty:netty-tcnative-boringssl-static:2.0.86.Final'
+
+        // CVE-2026-92877
+        dependencySet(group: 'org.glassfish.jaxb', version: '4.0.10') {
+            entry 'jaxb-core'
+            entry 'jaxb-runtime'
+        }
 
         // Snyk: jackson-databind (critical/high/medium), jackson-core (high/medium)
         dependencySet(group: 'com.fasterxml.jackson.core', version: '2.23.0') {
