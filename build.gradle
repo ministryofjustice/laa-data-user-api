@@ -95,7 +95,7 @@ dependencies {
     implementation "org.springdoc:springdoc-openapi-starter-webmvc-ui:${springDocVersion}"
     implementation 'com.fasterxml.jackson.core:jackson-annotations:2.23'
     implementation 'com.fasterxml.jackson.dataformat:jackson-dataformat-csv:2.23.0'
-    implementation 'io.sentry:sentry-spring-boot-4:8.43.2'
+    implementation 'io.sentry:sentry-spring-boot-4:8.67.0'
     implementation('com.azure.spring:spring-cloud-azure-starter-active-directory:7.4.0') {
         exclude group: 'org.springframework.boot', module: 'spring-boot-jackson2'
         exclude group: 'com.fasterxml.jackson.core'
