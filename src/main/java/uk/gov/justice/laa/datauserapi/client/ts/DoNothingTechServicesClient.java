@@ -6,6 +6,7 @@ import uk.gov.justice.laa.datauserapi.client.ts.response.ChangeAccountEnabledRes
 import uk.gov.justice.laa.datauserapi.client.ts.response.ChangeAccountReactivationResponse;
 import uk.gov.justice.laa.datauserapi.client.ts.response.TechServicesApiResponse;
 import uk.gov.justice.laa.datauserapi.dto.EntraUserDto;
+import java.util.Set;
 import org.springframework.http.HttpStatus;
 import uk.gov.justice.laa.datauserapi.exception.CreateUserException;
 
@@ -42,6 +43,10 @@ public class DoNothingTechServicesClient implements TechServicesClient {
     @Override
     public void deleteRoleAssignment(EntraUserDto entraUser) {
 
+    }
+
+    @Override
+    public void updateUserSecurityGroups(String entraOid, Set<String> applicationSecurityGroups) {
     }
 
 }

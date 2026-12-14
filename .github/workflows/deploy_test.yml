@@ -42,4 +42,5 @@ jobs:
       helm_values_env: test
       image_tag: ${{ github.sha }}
       policy_bundle_ref: ${{ github.sha }}
+      verify_image: true
       wait_for_rollout: true

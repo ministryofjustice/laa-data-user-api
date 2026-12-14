@@ -194,6 +194,7 @@ public class LiveTechServicesClient implements TechServicesClient {
                     kv("userId", entraUser.getId()), kv("entraOid", entraUser.getEntraOid()));
             return;
         }
+
         if (!response.getStatusCode().is2xxSuccessful()) {
             log.error("Tech Services rejected security group removal",
                     kv("userId", entraUser.getId()), kv("entraOid", entraUser.getEntraOid()),
@@ -208,6 +209,30 @@ public class LiveTechServicesClient implements TechServicesClient {
         log.info("Tech Services removed user security groups",
                 kv("userId", entraUser.getId()), kv("entraOid", entraUser.getEntraOid()),
                 kv("groupsRemoved", result.getGroupsRemoved()));
+    }
+
+    @Override
+    public void updateUserSecurityGroups(String entraOid, Set<String> applicationSecurityGroups) {
+        validator.validateEntraOid(entraOid, "security group update");
+        if (defaultSecurityGroup == null || defaultSecurityGroup.isBlank()) {
+            throw new TechServicesClientException(
+                    TechServicesClientException.Reason.CONFIGURATION_FAILURE,
+                    "Identity provider has no default access group configured");
+        }
+
+        Set<String> groups = new java.util.HashSet<>(applicationSecurityGroups);
+        groups.add(defaultSecurityGroup);
+        String endpoint = userEndpoint(entraOid);
+        UpdateSecurityGroupsRequest request = UpdateSecurityGroupsRequest.builder().groups(groups).build();
+        log.info("Sending security group update request to Tech Services",
+                kv("entraOid", entraOid), kv("uri", endpoint), kv("groups", groups));
+        ResponseEntity<String> response =
+                techServicesApi.patch(endpoint, request, accessTokenProvider.getAccessToken());
+        if (!response.getStatusCode().is2xxSuccessful()) {
+            throw new TechServicesClientException(response);
+        }
+        log.info("Tech Services updated user security groups",
+                kv("entraOid", entraOid), kv("status", response.getStatusCode()));
     }
 
     @Override

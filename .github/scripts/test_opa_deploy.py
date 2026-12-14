@@ -33,6 +33,11 @@ class OpaDeploymentTest(unittest.TestCase):
              str(ROOT / ".github/workflows/reusable-helm-deploy.yml")],
             text=True,
         )
+        cls.verify_image_step = subprocess.check_output(
+            [cls.yq, "-r", '.jobs.deploy.steps[] | select(.name == "Verify deployment image") | .run',
+             str(ROOT / ".github/workflows/reusable-helm-deploy.yml")],
+            text=True,
+        )
 
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -270,6 +275,57 @@ pathlib.Path(bundle_dir, "bundle.tar.gz").write_bytes(pathlib.Path(os.environ["T
         )
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("opa.bundleData is required", result.stderr)
+
+    def test_image_verification_succeeds_or_fails_before_deployment(self):
+        self._write_command("docker", """\
+import os, pathlib, sys
+pathlib.Path(os.environ["TEST_DOCKER_LOG"]).write_text("\\n".join(sys.argv[1:]))
+if os.environ.get("TEST_FAIL_DOCKER") == "1":
+    print("image not found", file=sys.stderr)
+    sys.exit(1)
+""")
+        for fail in ("0", "1"):
+            with self.subTest(fail=fail):
+                env = os.environ.copy()
+                env.update({
+                    "PATH": f"{self.bin}{os.pathsep}{env['PATH']}",
+                    "IMAGE_REGISTRY": "registry.example",
+                    "IMAGE_REPOSITORY": "team/api",
+                    "IMAGE_TAG": "commit-sha",
+                    "TEST_DOCKER_LOG": str(self.docker_log),
+                    "TEST_FAIL_DOCKER": fail,
+                })
+                result = subprocess.run(
+                    ["bash", "-e", "-c", self.verify_image_step],
+                    cwd=self.workspace, env=env, text=True, capture_output=True,
+                )
+                self.assertEqual(self.docker_log.read_text().splitlines(), [
+                    "manifest", "inspect", "registry.example/team/api:commit-sha",
+                ])
+                if fail == "1":
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn("image not found", result.stderr)
+                    self.assertIn("existing release was not changed", result.stdout)
+                else:
+                    self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_test_deploy_checks_image_before_upgrade(self):
+        test_workflow = ROOT / ".github/workflows/deploy_test.yml"
+        reusable_workflow = ROOT / ".github/workflows/reusable-helm-deploy.yml"
+        enabled = subprocess.check_output(
+            [self.yq, "-r", ".jobs.deploy.with.verify_image", str(test_workflow)],
+            text=True,
+        ).strip()
+        self.assertEqual(enabled, "true")
+        steps = json.loads(subprocess.check_output(
+            [self.yq, "-o=json", "-I=0", ".jobs.deploy.steps", str(reusable_workflow)],
+            text=True,
+        ))
+        names = [step.get("name", step.get("id")) for step in steps]
+        verify_index = names.index("Verify deployment image")
+        self.assertLess(names.index("login-ecr"), verify_index)
+        self.assertLess(verify_index, names.index("Deploy to Cloud Platform"))
+        self.assertEqual(steps[verify_index]["if"], "inputs.verify_image")
 
 
 if __name__ == "__main__":

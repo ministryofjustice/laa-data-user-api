@@ -93,6 +93,31 @@ class LiveTechServicesClientTest {
     }
 
     @Test
+    void updatesSecurityGroupsIncludingDefaultGroup() {
+        when(accessTokenProvider.getAccessToken()).thenReturn("test-token");
+        when(techServicesApi.patch(eq("test-unit/users/user-123"), any(UpdateSecurityGroupsRequest.class), eq("test-token")))
+                .thenReturn(ResponseEntity.ok("{}"));
+
+        client.updateUserSecurityGroups("user-123", java.util.Set.of("application-group"));
+
+        ArgumentCaptor<UpdateSecurityGroupsRequest> request = ArgumentCaptor.forClass(UpdateSecurityGroupsRequest.class);
+        verify(techServicesApi).patch(eq("test-unit/users/user-123"), request.capture(), eq("test-token"));
+        assertThat(request.getValue().getGroups()).containsExactlyInAnyOrder("application-group", "test-group");
+    }
+
+    @Test
+    void rejectsSecurityGroupUpdateWhenTechServicesReturnsFailure() {
+        when(accessTokenProvider.getAccessToken()).thenReturn("test-token");
+        when(techServicesApi.patch(any(), any(UpdateSecurityGroupsRequest.class), any()))
+                .thenReturn(ResponseEntity.status(HttpStatus.BAD_GATEWAY).body(""));
+
+        assertThatThrownBy(() -> client.updateUserSecurityGroups("user-123", java.util.Set.of("application-group")))
+                .isInstanceOfSatisfying(TechServicesClientException.class,
+                        exception -> assertThat(exception.getResponseEntity().getStatusCode())
+                                .isEqualTo(HttpStatus.BAD_GATEWAY));
+    }
+
+    @Test
     void deleteRoleAssignmentRequiresSuccessBodyAndRejectsOtherErrors() {
         when(accessTokenProvider.getAccessToken()).thenReturn("test-token");
         when(techServicesApi.patch(any(), any(), any())).thenReturn(ResponseEntity.status(HttpStatus.BAD_REQUEST).body("{}"));

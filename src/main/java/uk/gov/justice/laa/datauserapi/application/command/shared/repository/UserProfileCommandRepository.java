@@ -48,6 +48,22 @@ public interface UserProfileCommandRepository extends JpaRepository<UserProfile,
             """)
     Optional<UserProfile> findForSetActiveProfileAuthorization(@Param("profileId") UUID profileId);
 
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT p FROM UserProfile p WHERE p.id = :profileId")
+    Optional<UserProfile> findByIdForUpdate(@Param("profileId") UUID profileId);
+
+    @Query("SELECT p.entraUser.id FROM UserProfile p WHERE p.id = :profileId")
+    Optional<UUID> findRoleManagementAccountId(@Param("profileId") UUID profileId);
+
+    @Query("""
+            SELECT DISTINCT p FROM UserProfile p
+            LEFT JOIN FETCH p.firm
+            LEFT JOIN FETCH p.appRoles role
+            LEFT JOIN FETCH role.app
+            WHERE p.id = :profileId
+            """)
+    Optional<UserProfile> findRoleManagementProfile(@Param("profileId") UUID profileId);
+
     @Modifying(clearAutomatically = true)
     @Query("""
             UPDATE UserProfile p
@@ -58,6 +74,16 @@ public interface UserProfileCommandRepository extends JpaRepository<UserProfile,
             """)
     int updateCcmsSyncResult(@Param("id") UUID id, @Param("successful") boolean successful,
                              @Param("actorOid") String actorOid, @Param("modified") LocalDateTime modified);
+
+    @Query("SELECT p.lastModified FROM UserProfile p WHERE p.id = :id")
+    LocalDateTime findRoleMutationVersion(@Param("id") UUID id);
+
+    @Modifying(clearAutomatically = true)
+    @Query("""
+            UPDATE UserProfile p SET p.lastCcmsSyncSuccessful = true
+            WHERE p.id = :id AND p.lastCcmsSyncSuccessful = false AND p.lastModified = :version
+            """)
+    int markCcmsRoleChangeSuccessful(@Param("id") UUID id, @Param("version") LocalDateTime version);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT p FROM UserProfile p WHERE p.entraUser.id IN :userIds ORDER BY p.id")

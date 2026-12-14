@@ -203,6 +203,20 @@ public class GlobalExceptionHandler {
         return problemResponse(HttpStatus.CONFLICT, problem);
     }
 
+    @ExceptionHandler(RoleManagementOwnershipChangedException.class)
+    public ResponseEntity<ProblemDetail> handleRoleManagementOwnershipChanged(
+            RoleManagementOwnershipChangedException ex, HttpServletRequest request) {
+        log.warn("Role management profile ownership changed",
+                ExceptionLogFields.exceptionGroup(ex), ExceptionLogFields.exceptionReason(ex),
+                kv("requestUri", request.getRequestURI()), ex);
+        ProblemDetail problem = new ProblemDetail(
+                URI.create("https://silas.laa.gov.uk/errors/conflict"),
+                "Conflict", HttpStatus.CONFLICT.value(),
+                "The request conflicts with the current resource state.",
+                URI.create(request.getRequestURI()), null);
+        return problemResponse(HttpStatus.CONFLICT, problem);
+    }
+
     @ExceptionHandler(ReferenceDataNotFoundException.class)
     public ResponseEntity<ProblemDetail> handleReferenceDataNotFound(
             ReferenceDataNotFoundException ex,
@@ -590,6 +604,52 @@ public class GlobalExceptionHandler {
                 kv("reason", ex.getReason()),
                 kv("requestUri", request.getRequestURI()), ex);
         return internalServerErrorResponse(request);
+    }
+
+    @ExceptionHandler(RoleManagementDownstreamException.class)
+    public ResponseEntity<ProblemDetail> handleRoleManagementDownstreamFailure(
+            RoleManagementDownstreamException ex, HttpServletRequest request) {
+        log.error("Tech Services role update failed",
+                    ExceptionLogFields.exceptionGroup(ex), ExceptionLogFields.exceptionReason(ex),
+                    kv("status", ex.status().value()), kv("requestUri", request.getRequestURI()), ex);
+        ProblemDetail problem = new ProblemDetail(
+                URI.create("https://silas.laa.gov.uk/errors/downstream-error"),
+                ex.status().getReasonPhrase(),
+                ex.status().value(),
+                "The identity provider could not complete the role update.",
+                URI.create(request.getRequestURI()),
+                null);
+        return problemResponse(ex.status(), problem);
+    }
+
+    @ExceptionHandler(RoleManagementRequestException.class)
+    public ResponseEntity<ProblemDetail> handleRoleManagementRequest(
+            RoleManagementRequestException ex, HttpServletRequest request) {
+        log.warn("Role management request has invalid structure",
+                ExceptionLogFields.exceptionGroup(ex), ExceptionLogFields.exceptionReason(ex),
+                kv("requestUri", request.getRequestURI()), ex);
+        ProblemDetail problem = new ProblemDetail(
+                URI.create("https://silas.laa.gov.uk/errors/validation-error"),
+                "Validation Error", HttpStatus.BAD_REQUEST.value(),
+                "The role management request has an invalid structure.",
+                URI.create(request.getRequestURI()), null);
+        return problemResponse(HttpStatus.BAD_REQUEST, problem);
+    }
+
+    @ExceptionHandler(RoleManagementValidationException.class)
+    public ResponseEntity<ProblemDetail> handleRoleManagementValidation(
+            RoleManagementValidationException ex, HttpServletRequest request) {
+        log.warn("Role management request failed validation",
+                    ExceptionLogFields.exceptionGroup(ex), ExceptionLogFields.exceptionReason(ex),
+                    kv("requestUri", request.getRequestURI()), ex);
+        ProblemDetail problem = new ProblemDetail(
+                URI.create("https://silas.laa.gov.uk/errors/validation-error"),
+                "Validation Error",
+                HttpStatus.UNPROCESSABLE_ENTITY.value(),
+                "One or more roles or applications are not valid for this profile.",
+                URI.create(request.getRequestURI()),
+                null);
+        return problemResponse(HttpStatus.UNPROCESSABLE_ENTITY, problem);
     }
 
     @ExceptionHandler(CcmsNotificationException.class)

@@ -13,6 +13,10 @@ import org.springframework.stereotype.Repository;
 
 import uk.gov.justice.laa.datauserapi.entity.AppRole;
 
+import java.util.List;
+import java.util.Set;
+import java.util.UUID;
+
 /** Command-side access to app roles. A role is eligible for assignment-restriction changes only while its
  * application is active, mirroring the query-side catalogue eligibility rule. */
 @Repository
@@ -26,6 +30,20 @@ public interface AppRoleCommandRepository extends JpaRepository<AppRole, UUID> {
      */
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("""
+        SELECT DISTINCT role FROM AppRole role
+        JOIN FETCH role.app app
+        WHERE role.id IN :roleIds AND app.enabled = true
+        """)
+    List<AppRole> findEnabledRoles(@Param("roleIds") Set<UUID> roleIds);
+
+    @Query("""
+        SELECT DISTINCT role FROM UserProfile profile
+        JOIN profile.appRoles role
+        JOIN FETCH role.app
+        WHERE profile.entraUser.id = :entraUserId AND profile.id <> :excludedProfileId
+        """)
+    List<AppRole> findRolesAcrossUserProfiles(@Param("entraUserId") UUID entraUserId,
+                                              @Param("excludedProfileId") UUID excludedProfileId);
             SELECT ar FROM AppRole ar
             JOIN FETCH ar.app a
             WHERE ar.id IN :ids
