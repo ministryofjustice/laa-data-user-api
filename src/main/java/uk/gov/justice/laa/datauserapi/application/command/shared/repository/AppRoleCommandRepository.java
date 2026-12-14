@@ -3,6 +3,7 @@ package uk.gov.justice.laa.datauserapi.application.command.shared.repository;
 import java.util.Collection;
 import java.util.List;
 import java.util.UUID;
+import java.util.Set;
 
 import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -13,12 +14,6 @@ import org.springframework.stereotype.Repository;
 
 import uk.gov.justice.laa.datauserapi.entity.AppRole;
 
-import java.util.List;
-import java.util.Set;
-import java.util.UUID;
-
-/** Command-side access to app roles. A role is eligible for assignment-restriction changes only while its
- * application is active, mirroring the query-side catalogue eligibility rule. */
 @Repository
 public interface AppRoleCommandRepository extends JpaRepository<AppRole, UUID> {
 
