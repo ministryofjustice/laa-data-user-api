@@ -3,19 +3,19 @@ package uk.gov.justice.laa.datauserapi.application.command.shared.repository;
 import java.util.List;
 import java.util.UUID;
 
+import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
-import org.springframework.data.repository.Repository;
 import org.springframework.data.repository.query.Param;
-import org.springframework.stereotype.Component;
 
+import org.springframework.stereotype.Repository;
 import uk.gov.justice.laa.datauserapi.application.command.approle.RoleAssignmentPermission;
 import uk.gov.justice.laa.datauserapi.entity.RoleAssignment;
 import uk.gov.justice.laa.datauserapi.entity.RoleAssignmentId;
 
 import java.util.Set;
 
-@Component
-public interface RoleAssignmentCommandRepository extends Repository<RoleAssignment, RoleAssignmentId> {
+@Repository
+public interface RoleAssignmentCommandRepository extends JpaRepository<RoleAssignment, RoleAssignmentId> {
 
     /**
      * Fixed key for the global restriction-update advisory lock: every caller locks the same value.
@@ -51,7 +51,7 @@ public interface RoleAssignmentCommandRepository extends Repository<RoleAssignme
     void deleteByAssignableRole_Id(UUID assignableRoleId);
 
 
-@Query("""
+    @Query("""
         SELECT new uk.gov.justice.laa.datauserapi.application.command.approle.RoleAssignmentPermission(
         ra.assigningRole.id, ra.assignableRole.id)
         FROM RoleAssignment ra
@@ -70,4 +70,4 @@ public interface RoleAssignmentCommandRepository extends Repository<RoleAssignme
     @Query(value = "select pg_advisory_xact_lock(hashtextextended(:key, 0))", nativeQuery = true)
     void acquireRestrictionsLock(@Param("key") String key);
 
-    }
+}
