@@ -22,13 +22,7 @@ import java.util.UUID;
 @Repository
 public interface AppRoleCommandRepository extends JpaRepository<AppRole, UUID> {
 
-    /**
-     * Locks every matching role (regardless of its application's active status) before any read of its
-     * assignment restrictions, so that concurrent requests touching the same role are serialized. IDs are
-     * returned in a deterministic (ascending) order so callers acquiring locks for several overlapping
-     * requests always do so in the same order, avoiding deadlock.
-     */
-    @Lock(LockModeType.PESSIMISTIC_WRITE)
+
     @Query("""
         SELECT DISTINCT role FROM AppRole role
         JOIN FETCH role.app app
@@ -44,6 +38,15 @@ public interface AppRoleCommandRepository extends JpaRepository<AppRole, UUID> {
         """)
     List<AppRole> findRolesAcrossUserProfiles(@Param("entraUserId") UUID entraUserId,
                                               @Param("excludedProfileId") UUID excludedProfileId);
+
+    /**
+     * Locks every matching role (regardless of its application's active status) before any read of its
+     * assignment restrictions, so that concurrent requests touching the same role are serialized. IDs are
+     * returned in a deterministic (ascending) order so callers acquiring locks for several overlapping
+     * requests always do so in the same order, avoiding deadlock.
+     */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("""
             SELECT ar FROM AppRole ar
             JOIN FETCH ar.app a
             WHERE ar.id IN :ids
