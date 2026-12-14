@@ -92,6 +92,20 @@ public class RoleChangeNotificationService implements CcmsSyncSender {
 
     @Override
     public void sendSyncMessage(CcmsSyncProfile profile, String appOid, Set<String> roles, LocalDateTime timestamp) {
+        String deduplicationKey = profile.id() + "|" + appOid + "|" + String.join("|", roles.stream().sorted().toList())
+                + "|" + timestamp.format(DateTimeFormatter.ofPattern("yyyy-MM-dd-HH"));
+        String deduplicationId = UUID.nameUUIDFromBytes(deduplicationKey.getBytes(StandardCharsets.UTF_8)).toString();
+        sendSnapshot(profile, appOid, roles, timestamp, deduplicationId);
+    }
+
+    @Override
+    public void sendRoleChangeMessage(CcmsSyncProfile profile, String appOid, Set<String> roles,
+                                      LocalDateTime timestamp, UUID notificationId) {
+        sendSnapshot(profile, appOid, roles, timestamp, notificationId.toString());
+    }
+
+    private void sendSnapshot(CcmsSyncProfile profile, String appOid, Set<String> roles,
+                              LocalDateTime timestamp, String deduplicationId) {
         var client = sqsClientRegistry.getSqsClient(appOid);
         var queue = sqsClientRegistry.getSqsQueueUrl(appOid).filter(url -> !"NONE".equalsIgnoreCase(url));
         if (client.isEmpty() || queue.isEmpty()) {
@@ -101,9 +115,6 @@ public class RoleChangeNotificationService implements CcmsSyncSender {
                 .firstName(profile.firstName()).lastName(profile.lastName()).email(profile.email())
                 .vendorNumber(profile.vendorNumber()).timestamp(timestamp)
                 .responsibilityKey(roles.stream().sorted().toList()).build();
-        String deduplicationKey = profile.id() + "|" + appOid + "|" + String.join("|", roles.stream().sorted().toList())
-                + "|" + timestamp.format(DateTimeFormatter.ofPattern("yyyy-MM-dd-HH"));
-        String deduplicationId = UUID.nameUUIDFromBytes(deduplicationKey.getBytes(StandardCharsets.UTF_8)).toString();
         try {
             sendPreparedMessage(client.get(), queue.get(), message, profile.userType(), deduplicationId);
         } catch (ApiCallTimeoutException | ApiCallAttemptTimeoutException ex) {

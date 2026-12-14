@@ -28,6 +28,8 @@ spec:
       {{- end }}
       securityContext:
         runAsUser: 10000
+        runAsGroup: 10000
+        fsGroup: 10000
         runAsNonRoot: true
       automountServiceAccountToken: false # Prevents the default service account token from being mounted, which is a security best practice when using IRSA
       containers:
@@ -115,6 +117,9 @@ spec:
                 secretKeyRef:
                   name: rds-postgresql-instance-app-output
                   key: rds_instance_address
+          volumeMounts:
+            - name: app-tmp
+              mountPath: /tmp
           resources:
             requests:
               memory: "{{ .Values.resources.requests.memory }}"
@@ -184,10 +189,14 @@ spec:
             - name: opa-bundle
               mountPath: /bundle
               readOnly: true
+        {{- end }}
       volumes:
+        - name: app-tmp
+          emptyDir: {}
+      {{- if .Values.authorization.opaEnabled }}
         - name: opa-tmp
           emptyDir: {}
         - name: opa-bundle
           configMap:
             name: laa-data-user-api-opa-bundle-{{ .Values.opa.bundleRef | sha256sum | trunc 12 }}
-        {{- end }}
+      {{- end }}

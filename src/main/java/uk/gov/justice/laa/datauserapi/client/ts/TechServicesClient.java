@@ -5,6 +5,7 @@ import uk.gov.justice.laa.datauserapi.client.ts.response.ChangeAccountReactivati
 import uk.gov.justice.laa.datauserapi.client.ts.response.TechServicesApiResponse;
 import uk.gov.justice.laa.datauserapi.dto.EntraUserDto;
 import java.util.UUID;
+import java.util.Set;
 
 public interface TechServicesClient {
 
@@ -21,4 +22,6 @@ public interface TechServicesClient {
     TechServicesApiResponse<ChangeAccountEnabledResponse> updateUserDetails(String entraOid, String firstName, String lastName, String email);
 
     void deleteRoleAssignment(EntraUserDto entraUser);
+
+    void updateUserSecurityGroups(String entraOid, Set<String> applicationSecurityGroups);
 }
