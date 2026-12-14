@@ -45,6 +45,7 @@ ingress:
   className: "default"
   host: "laa-data-user-api.internal.cloud-platform.service.justice.gov.uk"
   enableModSecurity: false
+  modSecurityRuleEngine: "DetectionOnly"
 allowlist:
   enabled: false
   cidr: ""
