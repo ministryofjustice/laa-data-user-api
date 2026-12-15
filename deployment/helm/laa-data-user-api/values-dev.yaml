@@ -4,6 +4,8 @@ opa:
 ingress:
   className: "modsec-non-prod"
   host: "laa-data-user-api-dev.cloud-platform.service.justice.gov.uk"
+  enableModSecurity: true
+  modSecurityRuleEngine: "DetectionOnly"
 allowlist:
   enabled: true
   groups: "internal staff;internal cp;external staff;external nat cp"
