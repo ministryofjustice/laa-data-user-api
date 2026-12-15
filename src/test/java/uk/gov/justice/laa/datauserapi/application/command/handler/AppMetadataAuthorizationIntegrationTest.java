@@ -28,6 +28,7 @@ import org.springframework.transaction.annotation.EnableTransactionManagement;
 import uk.gov.justice.laa.datauserapi.application.command.app.ReorderAppsCommand;
 import uk.gov.justice.laa.datauserapi.application.command.app.UpdateAppCommand;
 import uk.gov.justice.laa.datauserapi.application.command.model.AppOrdinal;
+import uk.gov.justice.laa.datauserapi.application.command.policy.InternalActorOnlyPolicy;
 import uk.gov.justice.laa.datauserapi.application.command.service.AppMetadataService;
 import uk.gov.justice.laa.datauserapi.contracts.domain.UserType;
 import uk.gov.justice.laa.datauserapi.contracts.response.CommandResult;
@@ -49,7 +50,8 @@ class AppMetadataAuthorizationIntegrationTest {
     @Configuration
     @EnableMethodSecurity(proxyTargetClass = true)
     @EnableTransactionManagement(proxyTargetClass = true)
-    @Import({RbacMethodSecurityConfig.class, UpdateAppHandler.class, ReorderAppsHandler.class})
+    @Import({RbacMethodSecurityConfig.class, UpdateAppHandler.class, ReorderAppsHandler.class,
+             InternalActorOnlyPolicy.class})
     static class TestConfig {
         @Bean
         PlatformTransactionManager transactionManager() {
@@ -126,6 +128,10 @@ class AppMetadataAuthorizationIntegrationTest {
                 .userType(UserType.INTERNAL)
                 .appRoles(Set.of(role))
                 .build();
-        return AuthenticatedEntraUser.builder().entraOid(UUID.randomUUID().toString()).activeProfile(profile).build();
+        return AuthenticatedEntraUser.builder()
+                .entraOid(UUID.randomUUID().toString())
+                .active(true)
+                .activeProfile(profile)
+                .build();
     }
 }
