@@ -1,5 +1,7 @@
 package uk.gov.justice.laa.datauserapi.application.query.policy;
 
+import java.util.UUID;
+
 import org.springframework.stereotype.Component;
 
 import uk.gov.justice.laa.datauserapi.application.query.dto.ProfileVisibilityContext;
@@ -14,8 +16,10 @@ import uk.gov.justice.laa.datauserapi.dto.AuthenticatedEntraUser;
 @Component
 public class DeletedUserRecordVisibility {
 
+    // Profile visibility fails closed on a null profile id. A deleted user has no live profile, so use an id that can
+    // never match an actor's own profile; external actors are therefore never granted the "own profile" rule.
     private static final ProfileVisibilityContext DELETED_USER_AS_EXTERNAL_PROFILE =
-            new ProfileVisibilityContext(true, null, UserType.EXTERNAL, null);
+            new ProfileVisibilityContext(true, UUID.randomUUID(), UserType.EXTERNAL, null);
 
     private final CanViewProfilePolicy profilePolicy;
 
