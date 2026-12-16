@@ -24,7 +24,7 @@ import uk.gov.justice.laa.datauserapi.contracts.request.CreateUserProfileRequest
 import uk.gov.justice.laa.datauserapi.contracts.request.UpdateUserProfileOfficesRequest;
 import uk.gov.justice.laa.datauserapi.contracts.request.UpdateUserProfileOfficesUnrestrictedRequest;
 import uk.gov.justice.laa.datauserapi.contracts.response.CommandResult;
-import uk.gov.justice.laa.datauserapi.contracts.response.CreateUserProfileResult;
+import uk.gov.justice.laa.datauserapi.contracts.response.CreateUserProfileResponse;
 import uk.gov.justice.laa.datauserapi.dto.AuthenticatedEntraUser;
 import uk.gov.justice.laa.datauserapi.security.RequiresAdminScope;
 
@@ -54,7 +54,7 @@ public class UserProfileCommandController {
     }
 
     @PostMapping("/create")
-    public ResponseEntity<CreateUserProfileResult> createProfile(
+    public ResponseEntity<CreateUserProfileResponse> createProfile(
             @Valid @RequestBody CreateUserProfileRequest request,
             @AuthenticationPrincipal AuthenticatedEntraUser authenticatedUser) {
         CreateUserProfileCommand command = createUserProfileMapper.toCommand(request);

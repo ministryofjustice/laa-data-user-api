@@ -69,6 +69,7 @@ public class CcmsRoleSyncService {
                         kv("userProfileId", profileId), kv("actorEntraOid", actorOid), kv("outcome", outcome));
             } else {
                 log.warn("New profile CCMS sync completed with failure",
+                        kv("exception_group", "ccms_background_sync"), ExceptionLogFields.exceptionReason(outcome),
                         kv("userProfileId", profileId), kv("actorEntraOid", actorOid), kv("outcome", outcome));
             }
         } catch (RuntimeException ex) {

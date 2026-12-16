@@ -24,7 +24,7 @@ import uk.gov.justice.laa.datauserapi.entity.AppRole;
 import uk.gov.justice.laa.datauserapi.entity.RoleAssignment;
 import uk.gov.justice.laa.datauserapi.application.command.userprofile.CreateUserProfileCommand;
 import uk.gov.justice.laa.datauserapi.contracts.domain.UserType;
-import uk.gov.justice.laa.datauserapi.contracts.response.CreateUserProfileResult;
+import uk.gov.justice.laa.datauserapi.contracts.response.CreateUserProfileResponse;
 import uk.gov.justice.laa.datauserapi.dto.AuthenticatedAppRole;
 import uk.gov.justice.laa.datauserapi.dto.AuthenticatedEntraUser;
 import uk.gov.justice.laa.datauserapi.dto.AuthenticatedUserProfile;
@@ -108,7 +108,7 @@ class CreateUserProfileAuthorizationIntegrationTest {
         AuthenticatedEntraUser actor = actor(UserType.INTERNAL, null,
                 Permission.DELEGATE_EXTERNAL_USER_ACCESS_INTERNAL);
         CreateUserProfileCommand command = command();
-        CreateUserProfileResult expected = CreateUserProfileResult.created(UUID.randomUUID());
+        CreateUserProfileResponse expected = CreateUserProfileResponse.created(UUID.randomUUID());
         when(service.create(command, actor)).thenReturn(expected);
 
         assertThat(handler.handle(command, actor)).isSameAs(expected);
@@ -120,7 +120,7 @@ class CreateUserProfileAuthorizationIntegrationTest {
         AuthenticatedEntraUser actor = actor(UserType.EXTERNAL, FIRM_ID,
                 Permission.DELEGATE_EXTERNAL_USER_ACCESS);
         CreateUserProfileCommand command = command();
-        when(service.create(command, actor)).thenReturn(CreateUserProfileResult.created(UUID.randomUUID()));
+        when(service.create(command, actor)).thenReturn(CreateUserProfileResponse.created(UUID.randomUUID()));
 
         handler.handle(command, actor);
 
@@ -133,7 +133,7 @@ class CreateUserProfileAuthorizationIntegrationTest {
         AuthenticatedEntraUser actor = actor(UserType.EXTERNAL, FIRM_ID,
                 Permission.DELEGATE_EXTERNAL_USER_ACCESS);
         CreateUserProfileCommand command = command();
-        when(service.create(command, actor)).thenReturn(CreateUserProfileResult.created(UUID.randomUUID()));
+        when(service.create(command, actor)).thenReturn(CreateUserProfileResponse.created(UUID.randomUUID()));
 
         handler.handle(command, actor);
 
@@ -179,9 +179,9 @@ class CreateUserProfileAuthorizationIntegrationTest {
         AuthenticatedEntraUser internalActor = actor(UserType.INTERNAL, null,
                 Permission.DELEGATE_EXTERNAL_USER_ACCESS_INTERNAL);
 
-        assertDenied(PolicyDenialReason.POLICY_DENIED, () -> handler.handle(
+        assertDenied(PolicyDenialReason.TARGET_USER_OR_FIRM_MISSING, () -> handler.handle(
                 new CreateUserProfileCommand(null, FIRM_ID, false, null, null), internalActor));
-        assertDenied(PolicyDenialReason.POLICY_DENIED, () -> handler.handle(
+        assertDenied(PolicyDenialReason.TARGET_USER_OR_FIRM_MISSING, () -> handler.handle(
                 new CreateUserProfileCommand(TARGET_USER_ID, null, false, null, null), internalActor));
 
         verifyNoInteractions(service);
@@ -195,7 +195,7 @@ class CreateUserProfileAuthorizationIntegrationTest {
         AuthenticatedEntraUser actor = actor(UserType.INTERNAL, null,
                 Permission.DELEGATE_EXTERNAL_USER_ACCESS_INTERNAL, assigningRoleId);
         CreateUserProfileCommand command = commandWithRole(requested.getId());
-        when(service.create(command, actor)).thenReturn(CreateUserProfileResult.created(UUID.randomUUID()));
+        when(service.create(command, actor)).thenReturn(CreateUserProfileResponse.created(UUID.randomUUID()));
 
         handler.handle(command, actor);
 

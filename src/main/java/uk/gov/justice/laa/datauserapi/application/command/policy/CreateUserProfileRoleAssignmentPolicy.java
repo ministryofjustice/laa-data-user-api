@@ -24,7 +24,7 @@ public class CreateUserProfileRoleAssignmentPolicy
     public @NonNull PolicyDecision evaluate(CreateUserProfileRoleAssignmentContext context,
                                             AuthenticatedEntraUser actor) {
         if (context == null || context.eligibleAssigningRoleIdsByRoleId() == null || actor == null) {
-            return PolicyDecision.deny(PolicyDenialReason.POLICY_DENIED);
+            return PolicyDecision.deny(PolicyDenialReason.ROLE_ASSIGNMENT_FACTS_MISSING);
         }
         Set<UUID> actorRoleIds = actorRoleIds(actor);
         boolean permitted = context.eligibleAssigningRoleIdsByRoleId().values().stream()

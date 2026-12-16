@@ -62,11 +62,11 @@ class CreateUserProfileRoleAssignmentPolicyTest {
 
     @Test
     void failsClosedForMissingInputsOrActiveProfile() {
-        assertDenied(policy.evaluate(null, actor(Set.of())), PolicyDenialReason.POLICY_DENIED);
+        assertDenied(policy.evaluate(null, actor(Set.of())), PolicyDenialReason.ROLE_ASSIGNMENT_FACTS_MISSING);
         assertDenied(policy.evaluate(new CreateUserProfileRoleAssignmentContext(null), actor(Set.of())),
-                PolicyDenialReason.POLICY_DENIED);
+                PolicyDenialReason.ROLE_ASSIGNMENT_FACTS_MISSING);
         assertDenied(policy.evaluate(new CreateUserProfileRoleAssignmentContext(Map.of()), null),
-                PolicyDenialReason.POLICY_DENIED);
+                PolicyDenialReason.ROLE_ASSIGNMENT_FACTS_MISSING);
         assertDenied(policy.evaluate(
                 new CreateUserProfileRoleAssignmentContext(Map.of(requestedRoleId, Set.of(assigningRoleId))),
                 AuthenticatedEntraUser.builder().entraOid("actor").build()),

@@ -13,7 +13,7 @@ import uk.gov.justice.laa.datauserapi.application.command.shared.repository.Offi
 import uk.gov.justice.laa.datauserapi.application.command.shared.repository.UserProfileCommandRepository;
 import uk.gov.justice.laa.datauserapi.application.command.userprofile.CreateUserProfileCommand;
 import uk.gov.justice.laa.datauserapi.client.ts.TechServicesClient;
-import uk.gov.justice.laa.datauserapi.contracts.response.CreateUserProfileResult;
+import uk.gov.justice.laa.datauserapi.contracts.response.CreateUserProfileResponse;
 import uk.gov.justice.laa.datauserapi.contracts.domain.FirmType;
 import uk.gov.justice.laa.datauserapi.contracts.domain.UserType;
 import uk.gov.justice.laa.datauserapi.dto.AuthenticatedAppRole;
@@ -84,8 +84,8 @@ class CreateUserProfileServiceTest {
         lenient().when(userRepository.findByEntraOid(USER_ENTRA_OID.toString())).thenReturn(Optional.of(user));
         lenient().when(firmRepository.findById(FIRM_ID)).thenReturn(Optional.of(firm));
         lenient().when(profileRepository.findProfilesWithRolesByUserId(USER_ID)).thenReturn(List.of());
-        lenient().when(persistenceService.save(any(), any()))
-                .thenReturn(CreateUserProfileResult.created(PROFILE_ID));
+        lenient().when(persistenceService.createProfile(any(), any()))
+                .thenReturn(CreateUserProfileResponse.created(PROFILE_ID));
     }
 
     @Test
@@ -95,7 +95,7 @@ class CreateUserProfileServiceTest {
         var result = service.create(command(null, null, null), actor(Set.of()));
 
         assertThat(result.userProfileId()).isEqualTo(PROFILE_ID);
-        verify(persistenceService).save(command(null, null, null), ACTOR_OID.toString());
+        verify(persistenceService).createProfile(command(null, null, null), ACTOR_OID.toString());
         verifyNoInteractions(techServicesClient);
     }
 
@@ -120,7 +120,7 @@ class CreateUserProfileServiceTest {
         assertThat(result.userProfileId()).isEqualTo(PROFILE_ID);
         order.verify(techServicesClient).updateRoleAssignment(
                 USER_ENTRA_OID.toString(), Set.of("existing-group", "new-group"));
-        order.verify(persistenceService).save(command, ACTOR_OID.toString());
+        order.verify(persistenceService).createProfile(command, ACTOR_OID.toString());
     }
 
     @Test
@@ -130,7 +130,7 @@ class CreateUserProfileServiceTest {
         when(officeRepository.findAllById(Set.of())).thenReturn(List.of());
         UserProfileCreationConflictException failure = new UserProfileCreationConflictException(
                 UserProfileCreationConflictException.Reason.DUPLICATE_PROFILE);
-        when(persistenceService.save(any(), any())).thenThrow(failure);
+        when(persistenceService.createProfile(any(), any())).thenThrow(failure);
 
         assertThatThrownBy(() -> service.create(command(List.of(selectedRole.getId()), null, null), actor(Set.of())))
                 .isSameAs(failure);

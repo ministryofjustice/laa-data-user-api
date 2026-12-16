@@ -9,6 +9,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.transaction.event.TransactionPhase;
 import org.springframework.transaction.event.TransactionalEventListener;
 import uk.gov.justice.laa.datauserapi.application.command.ccms.CreatedProfileCcmsSyncEvent;
+import uk.gov.justice.laa.datauserapi.exception.ExceptionLogFields;
 
 @Slf4j
 @Component
@@ -23,6 +24,7 @@ public class CreatedProfileCcmsSyncListener {
             ccmsRoleSyncService.syncProfileAsync(event.userProfileId(), event.actorOid());
         } catch (TaskRejectedException ex) {
             log.warn("CCMS sync could not be enqueued for the newly created profile",
+                    ExceptionLogFields.exceptionGroup(ex), ExceptionLogFields.exceptionReason(ex),
                     kv("userProfileId", event.userProfileId()),
                     kv("actorEntraOid", event.actorOid()),
                     kv("lastSyncSuccessful", false), ex);

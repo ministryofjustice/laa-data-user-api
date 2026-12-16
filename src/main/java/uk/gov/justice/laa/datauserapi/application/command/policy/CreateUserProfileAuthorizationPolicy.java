@@ -19,10 +19,10 @@ public class CreateUserProfileAuthorizationPolicy implements AuthorizationPolicy
     @Override
     public @NonNull PolicyDecision evaluate(CreateUserProfileCommand command, AuthenticatedEntraUser actor) {
         if (command == null || actor == null) {
-            return PolicyDecision.deny(PolicyDenialReason.ACTOR_NO_ACTIVE_PROFILE);
+            return PolicyDecision.deny(PolicyDenialReason.INVALID_REQUEST);
         }
         if (command.userEntraObjectId() == null || command.firmId() == null) {
-            return PolicyDecision.deny(PolicyDenialReason.POLICY_DENIED);
+            return PolicyDecision.deny(PolicyDenialReason.TARGET_USER_OR_FIRM_MISSING);
         }
 
         AuthenticatedUserProfile profile = actor.activeProfile();
@@ -31,10 +31,10 @@ public class CreateUserProfileAuthorizationPolicy implements AuthorizationPolicy
         }
 
         boolean hasInternalDelegation = hasPermission(profile, Permission.DELEGATE_EXTERNAL_USER_ACCESS_INTERNAL);
-        boolean hasExternalDelegation = hasPermission(profile, Permission.DELEGATE_EXTERNAL_USER_ACCESS);
         if (profile.userType() == UserType.INTERNAL && hasInternalDelegation) {
             return PolicyDecision.allow();
         }
+        boolean hasExternalDelegation = hasPermission(profile, Permission.DELEGATE_EXTERNAL_USER_ACCESS);
         if (profile.userType() == UserType.EXTERNAL && hasExternalDelegation) {
             return Objects.equals(profile.firmId(), command.firmId())
                     ? PolicyDecision.allow()

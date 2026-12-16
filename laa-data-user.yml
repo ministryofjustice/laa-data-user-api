@@ -903,7 +903,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/CreateUserProfileResult'
+                $ref: '#/components/schemas/CreateUserProfileResponse'
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -2343,7 +2343,7 @@ components:
             type: string
             format: uuid
 
-    CreateUserProfileResult:
+    CreateUserProfileResponse:
       allOf:
         - $ref: '#/components/schemas/CommandResult'
         - type: object

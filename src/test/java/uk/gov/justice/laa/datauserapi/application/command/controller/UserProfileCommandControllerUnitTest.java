@@ -25,7 +25,7 @@ import uk.gov.justice.laa.datauserapi.contracts.request.CreateUserProfileRequest
 import uk.gov.justice.laa.datauserapi.contracts.request.UpdateUserProfileOfficesRequest;
 import uk.gov.justice.laa.datauserapi.contracts.request.UpdateUserProfileOfficesUnrestrictedRequest;
 import uk.gov.justice.laa.datauserapi.contracts.response.CommandResult;
-import uk.gov.justice.laa.datauserapi.contracts.response.CreateUserProfileResult;
+import uk.gov.justice.laa.datauserapi.contracts.response.CreateUserProfileResponse;
 import uk.gov.justice.laa.datauserapi.dto.AuthenticatedEntraUser;
 
 @ExtendWith(MockitoExtension.class)
@@ -58,11 +58,11 @@ class UserProfileCommandControllerUnitTest {
                 UUID.randomUUID(), UUID.randomUUID(), false, null, null);
         CreateUserProfileCommand command = new CreateUserProfileCommand(
                 request.userEntraObjectId(), request.firmId(), request.unrestrictedOfficeAccess(), null, null);
-        CreateUserProfileResult expected = CreateUserProfileResult.created(UUID.randomUUID());
+        CreateUserProfileResponse expected = CreateUserProfileResponse.created(UUID.randomUUID());
         when(createProfileMapper.toCommand(request)).thenReturn(command);
         when(createProfileHandler.handle(command, actor)).thenReturn(expected);
 
-        ResponseEntity<CreateUserProfileResult> response = controller.createProfile(request, actor);
+        ResponseEntity<CreateUserProfileResponse> response = controller.createProfile(request, actor);
 
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.CREATED);
         assertThat(response.getBody()).isSameAs(expected);
