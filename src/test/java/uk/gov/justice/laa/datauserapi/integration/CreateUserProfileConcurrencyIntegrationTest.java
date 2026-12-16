@@ -27,13 +27,14 @@ import uk.gov.justice.laa.datauserapi.application.command.handler.CreateUserProf
 import uk.gov.justice.laa.datauserapi.application.command.policy.CreateUserProfileAuthorizationPolicy;
 import uk.gov.justice.laa.datauserapi.application.command.policy.CreateUserProfileRoleAssignmentPolicy;
 import uk.gov.justice.laa.datauserapi.application.command.service.CreateUserProfileRoleAssignmentPolicyInputResolver;
+import uk.gov.justice.laa.datauserapi.application.command.service.SilasStatusRefreshBatchService;
 import uk.gov.justice.laa.datauserapi.application.command.service.CreateUserProfilePersistenceService;
 import uk.gov.justice.laa.datauserapi.application.command.service.CreateUserProfileService;
 import uk.gov.justice.laa.datauserapi.application.command.shared.repository.EntraUserCommandRepository;
 import uk.gov.justice.laa.datauserapi.application.command.userprofile.CreateUserProfileCommand;
 import uk.gov.justice.laa.datauserapi.client.ts.TechServicesClient;
 import uk.gov.justice.laa.datauserapi.contracts.domain.UserType;
-import uk.gov.justice.laa.datauserapi.contracts.response.CreateUserProfileResult;
+import uk.gov.justice.laa.datauserapi.contracts.response.CreateUserProfileResponse;
 import uk.gov.justice.laa.datauserapi.dto.AuthenticatedAppRole;
 import uk.gov.justice.laa.datauserapi.dto.AuthenticatedEntraUser;
 import uk.gov.justice.laa.datauserapi.dto.AuthenticatedUserProfile;
@@ -96,14 +97,14 @@ class CreateUserProfileConcurrencyIntegrationTest {
         CountDownLatch releaseFirst = new CountDownLatch(1);
         ExecutorService executor = Executors.newFixedThreadPool(2);
         try {
-            Future<CreateUserProfileResult> first = executor.submit(() ->
+            Future<CreateUserProfileResponse> first = executor.submit(() ->
                     new TransactionTemplate(transactionManager).execute(status -> {
-                        CreateUserProfileResult result = persistenceService.save(command(), ACTOR_OID);
+                        CreateUserProfileResponse result = persistenceService.createProfile(command(), ACTOR_OID);
                         firstHandled.countDown();
                         await(releaseFirst);
                         return result;
                     }));
-            Future<CreateUserProfileResult> second = executor.submit(() -> {
+            Future<CreateUserProfileResponse> second = executor.submit(() -> {
                 await(firstHandled);
                 return handler.handle(command(), actor());
             });
@@ -175,7 +176,8 @@ class CreateUserProfileConcurrencyIntegrationTest {
     @EnableTransactionManagement(proxyTargetClass = true)
     @EnableJpaRepositories(basePackageClasses = EntraUserCommandRepository.class)
     @Import({RbacMethodSecurityConfig.class, CreateUserProfileHandler.class, CreateUserProfileService.class,
-        CreateUserProfilePersistenceService.class, CreateUserProfileAuthorizationPolicy.class,
+        CreateUserProfilePersistenceService.class, SilasStatusRefreshBatchService.class,
+        CreateUserProfileAuthorizationPolicy.class,
         CreateUserProfileRoleAssignmentPolicy.class, CreateUserProfileRoleAssignmentPolicyInputResolver.class})
     static class Config {
         @Bean

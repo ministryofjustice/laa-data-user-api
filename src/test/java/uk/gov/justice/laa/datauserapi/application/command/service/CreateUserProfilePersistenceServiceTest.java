@@ -36,6 +36,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -71,7 +72,9 @@ class CreateUserProfilePersistenceServiceTest {
     @BeforeEach
     void setUp() {
         service = new CreateUserProfilePersistenceService(userRepository, profileRepository, firmRepository,
-                appRoleRepository, officeRepository, entityManager, eventPublisher);
+                appRoleRepository, officeRepository, entityManager, eventPublisher,
+                new SilasStatusRefreshBatchService(
+                        mock(EntraUserCommandRepository.class), profileRepository, entityManager, 1));
         user = EntraUser.builder()
                 .id(USER_ID)
                 .entraOid(USER_ENTRA_OID.toString())
@@ -91,20 +94,34 @@ class CreateUserProfilePersistenceServiceTest {
     }
 
     @Test
-    void savesInactiveProfileWithoutRolesAndPublishesNoCcmsEvent() {
+    void savesProfileActiveWhenUserHasNoProfilesWithoutRolesAndPublishesNoCcmsEvent() {
         when(officeRepository.findAllById(Set.of())).thenReturn(List.of());
 
-        var result = service.save(command(null), ACTOR_OID);
+        var result = service.createProfile(command(null), ACTOR_OID);
 
         assertThat(result.userProfileId()).isEqualTo(PROFILE_ID);
         verify(entityManager).refresh(user, LockModeType.PESSIMISTIC_WRITE);
         var saved = ArgumentCaptor.forClass(UserProfile.class);
         verify(profileRepository).save(saved.capture());
-        assertThat(saved.getValue().isActiveProfile()).isFalse();
+        assertThat(saved.getValue().isActiveProfile()).isTrue();
         assertThat(saved.getValue().getUserProfileStatus()).isEqualTo(UserProfileStatus.COMPLETE);
         assertThat(saved.getValue().getSilasStatus()).isEqualTo(UserProfileSilasStatus.NO_ACCESS_ASSIGNED);
         assertThat(saved.getValue().isLastCcmsSyncSuccessful()).isTrue();
         verifyNoInteractions(eventPublisher);
+    }
+
+    @Test
+    void savesInactiveProfileWhenUserHasProfileInAnotherFirm() {
+        UserProfile existing = UserProfile.builder()
+                .firm(Firm.builder().id(UUID.randomUUID()).build()).build();
+        when(profileRepository.findProfilesWithRolesByUserId(USER_ID)).thenReturn(List.of(existing));
+        when(officeRepository.findAllById(Set.of())).thenReturn(List.of());
+
+        service.createProfile(command(null), ACTOR_OID);
+
+        var saved = ArgumentCaptor.forClass(UserProfile.class);
+        verify(profileRepository).save(saved.capture());
+        assertThat(saved.getValue().isActiveProfile()).isFalse();
     }
 
     @Test
@@ -115,7 +132,7 @@ class CreateUserProfilePersistenceServiceTest {
         when(appRoleRepository.findAllWithAppsByIdIn(Set.of(role.getId()))).thenReturn(List.of(role));
         when(officeRepository.findAllById(Set.of())).thenReturn(List.of());
 
-        service.save(command(List.of(role.getId())), ACTOR_OID);
+        service.createProfile(command(List.of(role.getId())), ACTOR_OID);
 
         var saved = ArgumentCaptor.forClass(UserProfile.class);
         verify(profileRepository).save(saved.capture());
@@ -130,7 +147,7 @@ class CreateUserProfilePersistenceServiceTest {
                 .firm(Firm.builder().id(FIRM_ID).build()).build();
         when(profileRepository.findProfilesWithRolesByUserId(USER_ID)).thenReturn(List.of(existing));
 
-        assertThatThrownBy(() -> service.save(command(null), ACTOR_OID))
+        assertThatThrownBy(() -> service.createProfile(command(null), ACTOR_OID))
                 .isInstanceOfSatisfying(UserProfileCreationConflictException.class,
                         ex -> assertThat(ex.reason())
                                 .isEqualTo(UserProfileCreationConflictException.Reason.DUPLICATE_PROFILE));
@@ -143,7 +160,7 @@ class CreateUserProfilePersistenceServiceTest {
     void rechecksMultiFirmStatusUnderTheLock() {
         user.setMultiFirmUser(false);
 
-        assertThatThrownBy(() -> service.save(command(null), ACTOR_OID))
+        assertThatThrownBy(() -> service.createProfile(command(null), ACTOR_OID))
                 .isInstanceOfSatisfying(UserProfileCreationConflictException.class,
                         ex -> assertThat(ex.reason())
                                 .isEqualTo(UserProfileCreationConflictException.Reason.USER_NOT_MULTI_FIRM));

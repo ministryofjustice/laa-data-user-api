@@ -15,10 +15,9 @@ import uk.gov.justice.laa.datauserapi.application.command.shared.repository.Firm
 import uk.gov.justice.laa.datauserapi.application.command.shared.repository.OfficeCommandRepository;
 import uk.gov.justice.laa.datauserapi.application.command.shared.repository.UserProfileCommandRepository;
 import uk.gov.justice.laa.datauserapi.application.command.userprofile.CreateUserProfileCommand;
-import uk.gov.justice.laa.datauserapi.contracts.domain.UserProfileSilasStatus;
 import uk.gov.justice.laa.datauserapi.contracts.domain.UserProfileStatus;
 import uk.gov.justice.laa.datauserapi.contracts.domain.UserType;
-import uk.gov.justice.laa.datauserapi.contracts.response.CreateUserProfileResult;
+import uk.gov.justice.laa.datauserapi.contracts.response.CreateUserProfileResponse;
 import uk.gov.justice.laa.datauserapi.entity.AppRole;
 import uk.gov.justice.laa.datauserapi.entity.EntraUser;
 import uk.gov.justice.laa.datauserapi.entity.Firm;
@@ -31,6 +30,7 @@ import uk.gov.justice.laa.datauserapi.exception.UserProfileCreationConflictExcep
 import uk.gov.justice.laa.datauserapi.model.InvitationStatus;
 
 import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -51,6 +51,7 @@ public class CreateUserProfilePersistenceService {
     private final OfficeCommandRepository officeRepository;
     private final EntityManager entityManager;
     private final ApplicationEventPublisher eventPublisher;
+    private final SilasStatusRefreshBatchService silasStatusCalculator;
 
     public CreateUserProfilePersistenceService(
             EntraUserCommandRepository userRepository,
@@ -59,7 +60,8 @@ public class CreateUserProfilePersistenceService {
             AppRoleCommandRepository appRoleRepository,
             OfficeCommandRepository officeRepository,
             EntityManager entityManager,
-            ApplicationEventPublisher eventPublisher) {
+            ApplicationEventPublisher eventPublisher,
+            SilasStatusRefreshBatchService silasStatusCalculator) {
         this.userRepository = userRepository;
         this.profileRepository = profileRepository;
         this.firmRepository = firmRepository;
@@ -67,10 +69,11 @@ public class CreateUserProfilePersistenceService {
         this.officeRepository = officeRepository;
         this.entityManager = entityManager;
         this.eventPublisher = eventPublisher;
+        this.silasStatusCalculator = silasStatusCalculator;
     }
 
     @Transactional
-    public CreateUserProfileResult save(CreateUserProfileCommand command, String actorEntraOid) {
+    public CreateUserProfileResponse createProfile(CreateUserProfileCommand command, String actorEntraOid) {
         EntraUser user = userRepository.findByEntraOidForUpdate(command.userEntraObjectId().toString())
                 .orElseThrow(() -> new UserNotFoundException(command.userEntraObjectId()));
         entityManager.refresh(user, LockModeType.PESSIMISTIC_WRITE);
@@ -80,7 +83,8 @@ public class CreateUserProfilePersistenceService {
         }
         Firm firm = firmRepository.findEnabledByIdForUpdate(command.firmId())
                 .orElseThrow(() -> new FirmNotFoundException(command.firmId().toString()));
-        if (profileRepository.findProfilesWithRolesByUserId(user.getId()).stream()
+        List<UserProfile> existingProfiles = profileRepository.findProfilesWithRolesByUserId(user.getId());
+        if (existingProfiles.stream()
                 .anyMatch(profile -> profile.getFirm() != null && firm.getId().equals(profile.getFirm().getId()))) {
             throw new UserProfileCreationConflictException(
                     UserProfileCreationConflictException.Reason.DUPLICATE_PROFILE);
@@ -93,9 +97,9 @@ public class CreateUserProfilePersistenceService {
         boolean verified = user.getInvitationStatus() == InvitationStatus.VERIFICATION_SUCCESS;
 
         UserProfile profile = UserProfile.builder()
-                .createdDate(LocalDateTime.now())
+                .createdDate(LocalDateTime.now(ZoneOffset.UTC))
                 .createdBy(actorEntraOid)
-                .activeProfile(false)
+                .activeProfile(existingProfiles.isEmpty())
                 .userType(UserType.EXTERNAL)
                 .entraUser(user)
                 .firm(firm)
@@ -103,10 +107,10 @@ public class CreateUserProfilePersistenceService {
                 .appRoles(new HashSet<>(roles))
                 .offices(new HashSet<>(offices))
                 .userProfileStatus(verified ? UserProfileStatus.COMPLETE : UserProfileStatus.PENDING)
-                .silasStatus(silasStatus(verified, roles, offices, unrestrictedOfficeAccess))
                 .lastCcmsSyncSuccessful(!legacySyncRequired)
                 .unrestrictedOfficeAccess(unrestrictedOfficeAccess)
                 .build();
+        profile.setSilasStatus(silasStatusCalculator.calculateProfileStatus(profile));
         profileRepository.save(profile);
 
         if (legacySyncRequired) {
@@ -120,7 +124,7 @@ public class CreateUserProfilePersistenceService {
                 kv("initialRoleCount", roles.size()),
                 kv("initialOfficeCount", offices.size()),
                 kv("ccmsSyncRequired", legacySyncRequired));
-        return CreateUserProfileResult.created(profile.getId());
+        return CreateUserProfileResponse.created(profile.getId());
     }
 
     private List<AppRole> loadRoles(CreateUserProfileCommand command) {
@@ -142,16 +146,5 @@ public class CreateUserProfilePersistenceService {
             throw new UserProfileAssignmentException(UserProfileAssignmentException.Reason.INVALID_OFFICE);
         }
         return offices;
-    }
-
-    private UserProfileSilasStatus silasStatus(
-            boolean verified, List<AppRole> roles, Set<Office> offices, boolean unrestrictedOfficeAccess) {
-        if (!verified) {
-            return UserProfileSilasStatus.ACTIVATION_REQUIRED;
-        }
-        if (roles.isEmpty() || (!unrestrictedOfficeAccess && offices.isEmpty())) {
-            return UserProfileSilasStatus.NO_ACCESS_ASSIGNED;
-        }
-        return UserProfileSilasStatus.COMPLETE;
     }
 }

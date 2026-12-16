@@ -12,7 +12,7 @@ import uk.gov.justice.laa.datauserapi.application.command.shared.repository.User
 import uk.gov.justice.laa.datauserapi.application.command.userprofile.CreateUserProfileCommand;
 import uk.gov.justice.laa.datauserapi.contracts.domain.FirmType;
 import uk.gov.justice.laa.datauserapi.contracts.domain.UserType;
-import uk.gov.justice.laa.datauserapi.contracts.response.CreateUserProfileResult;
+import uk.gov.justice.laa.datauserapi.contracts.response.CreateUserProfileResponse;
 import uk.gov.justice.laa.datauserapi.client.ts.TechServicesClient;
 import uk.gov.justice.laa.datauserapi.dto.AuthenticatedEntraUser;
 import uk.gov.justice.laa.datauserapi.entity.App;
@@ -68,7 +68,7 @@ public class CreateUserProfileService {
      * locks are held during the remote call. If the local save fails after Tech Services succeeded the
      * profile is not created and the failure is logged for reconciliation, which is an accepted risk.
      */
-    public CreateUserProfileResult create(CreateUserProfileCommand command, AuthenticatedEntraUser actor) {
+    public CreateUserProfileResponse create(CreateUserProfileCommand command, AuthenticatedEntraUser actor) {
         EntraUser user = userRepository.findByEntraOid(command.userEntraObjectId().toString())
                 .orElseThrow(() -> new UserNotFoundException(command.userEntraObjectId()));
         if (!user.isMultiFirmUser()) {
@@ -90,19 +90,20 @@ public class CreateUserProfileService {
         loadAndValidateOffices(command, firm);
 
         if (roles.isEmpty()) {
-            return persistenceService.save(command, actor.entraOid());
+            return persistenceService.createProfile(command, actor.entraOid());
         }
         Set<String> securityGroupIds = Stream.concat(
                         existingProfiles.stream()
                                 .filter(profile -> profile.getAppRoles() != null)
                                 .flatMap(profile -> profile.getAppRoles().stream()),
                         roles.stream())
+                .filter(role -> !role.isAuthzRole())
                 .map(AppRole::getApp)
                 .map(App::getSecurityGroupOid)
                 .collect(Collectors.toSet());
         techServicesClient.updateRoleAssignment(user.getEntraOid(), securityGroupIds);
         try {
-            return persistenceService.save(command, actor.entraOid());
+            return persistenceService.createProfile(command, actor.entraOid());
         } catch (RuntimeException ex) {
             log.error("Tech Services roles were updated but the local profile was not saved",
                     kv("event", "tech_services_role_sync_reconciliation_required"),

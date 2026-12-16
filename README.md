@@ -100,8 +100,10 @@ profile may switch it. The profile must belong to the requested user; a missing 
 or profile, or an ownership mismatch returns the same generic `403`. The operation is idempotent and
 subsequent active-profile queries return the selected profile.
 
-`POST /api/v1/commands/user-profiles/create` creates an inactive additional profile for an existing
-multi-firm user without changing the account's active profile. Internal actors need
+`POST /api/v1/commands/user-profiles/create` creates an additional profile for an existing
+multi-firm user without changing the account's active profile; the new profile is inactive unless the user
+had no profiles, in which case it becomes the active profile. Its SiLAS status is calculated by
+`SilasStatusRefreshBatchService.calculateProfileStatus`, the same rule as the refresh job. Internal actors need
 `DELEGATE_EXTERNAL_USER_ACCESS_INTERNAL`; external actors need `DELEGATE_EXTERNAL_USER_ACCESS` and
 may create profiles only for their own firm. The endpoint requires `user_data.admin`. Requested roles
 are checked against their user-type and firm-type restrictions, and requested offices must belong to the
