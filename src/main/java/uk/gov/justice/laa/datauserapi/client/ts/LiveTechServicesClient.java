@@ -5,7 +5,6 @@ import static net.logstash.logback.argument.StructuredArguments.kv;
 import java.net.SocketTimeoutException;
 import java.net.http.HttpTimeoutException;
 import java.util.Collections;
-import java.util.HashSet;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.TimeoutException;
@@ -27,7 +26,6 @@ import uk.gov.justice.laa.datauserapi.exception.TechServicesClientException;
 import uk.gov.justice.laa.datauserapi.exception.TechServicesResponseMappingException;
 import uk.gov.justice.laa.datauserapi.exception.TechServicesTokenException;
 import uk.gov.justice.laa.datauserapi.exception.TechServicesTransportException;
-import uk.gov.justice.laa.datauserapi.exception.TechServicesRoleAssignmentException;
 import uk.gov.justice.laa.datauserapi.exception.CreateUserException;
 
 @Slf4j
@@ -196,6 +194,7 @@ public class LiveTechServicesClient implements TechServicesClient {
                     kv("userId", entraUser.getId()), kv("entraOid", entraUser.getEntraOid()));
             return;
         }
+
         if (!response.getStatusCode().is2xxSuccessful()) {
             log.error("Tech Services rejected security group removal",
                     kv("userId", entraUser.getId()), kv("entraOid", entraUser.getEntraOid()),
@@ -213,68 +212,27 @@ public class LiveTechServicesClient implements TechServicesClient {
     }
 
     @Override
-    public void updateRoleAssignment(String entraOid, Set<String> securityGroupIds) {
+    public void updateUserSecurityGroups(String entraOid, Set<String> applicationSecurityGroups) {
         validator.validateEntraOid(entraOid, "security group update");
         if (defaultSecurityGroup == null || defaultSecurityGroup.isBlank()) {
-            throw new TechServicesRoleAssignmentException(HttpStatus.SERVICE_UNAVAILABLE,
-                    TechServicesRoleAssignmentException.Reason.DOWNSTREAM_UNAVAILABLE, null);
-        }
-        // The PATCH replaces the user's groups, so the baseline access group provisioned on creation must be kept.
-        Set<String> groups = new HashSet<>(securityGroupIds);
-        groups.add(defaultSecurityGroup);
-        UpdateSecurityGroupsRequest request = UpdateSecurityGroupsRequest.builder()
-                .groups(Set.copyOf(groups))
-                .build();
-        String accessToken;
-        ResponseEntity<String> response;
-        try {
-            accessToken = accessTokenProvider.getAccessToken();
-            if (accessToken == null || accessToken.isBlank()) {
-                throw new TechServicesTokenException("Tech Services returned an empty access token.");
-            }
-            response = techServicesApi.patch(userEndpoint(entraOid), request, accessToken);
-        } catch (TechServicesClientException ex) {
-            throw roleAssignmentFailure(ex);
+            throw new TechServicesClientException(
+                    TechServicesClientException.Reason.CONFIGURATION_FAILURE,
+                    "Identity provider has no default access group configured");
         }
 
-        if (response == null || !response.getStatusCode().is2xxSuccessful()) {
-            HttpStatus status = response == null ? null : HttpStatus.resolve(response.getStatusCode().value());
-            throw roleAssignmentFailure(status, null);
-        }
-        try {
-            UpdateSecurityGroupsResponse result = resultMapper.mapSecurityGroups(response.getBody());
-            if (!result.isSuccess()) {
-                throw roleAssignmentFailure(HttpStatus.BAD_GATEWAY, null);
-            }
-        } catch (TechServicesResponseMappingException ex) {
-            throw roleAssignmentFailure(ex);
+        Set<String> groups = new java.util.HashSet<>(applicationSecurityGroups);
+        groups.add(defaultSecurityGroup);
+        String endpoint = userEndpoint(entraOid);
+        UpdateSecurityGroupsRequest request = UpdateSecurityGroupsRequest.builder().groups(groups).build();
+        log.info("Sending security group update request to Tech Services",
+                kv("entraOid", entraOid), kv("uri", endpoint), kv("groups", groups));
+        ResponseEntity<String> response =
+                techServicesApi.patch(endpoint, request, accessTokenProvider.getAccessToken());
+        if (!response.getStatusCode().is2xxSuccessful()) {
+            throw new TechServicesClientException(response);
         }
         log.info("Tech Services updated user security groups",
-                kv("entraOid", entraOid), kv("groups", request.getGroups()));
-    }
-
-    private TechServicesRoleAssignmentException roleAssignmentFailure(Throwable cause) {
-        return roleAssignmentFailure(null, cause);
-    }
-
-    private TechServicesRoleAssignmentException roleAssignmentFailure(HttpStatus downstreamStatus, Throwable cause) {
-        if (downstreamStatus == HttpStatus.GATEWAY_TIMEOUT || downstreamStatus == HttpStatus.REQUEST_TIMEOUT
-                || isTimeout(cause)) {
-            return new TechServicesRoleAssignmentException(HttpStatus.GATEWAY_TIMEOUT,
-                    TechServicesRoleAssignmentException.Reason.DOWNSTREAM_TIMEOUT, cause);
-        }
-        if (downstreamStatus == HttpStatus.SERVICE_UNAVAILABLE || downstreamStatus == HttpStatus.TOO_MANY_REQUESTS
-                || cause instanceof TechServicesTokenException || cause instanceof TechServicesTransportException) {
-            return new TechServicesRoleAssignmentException(HttpStatus.SERVICE_UNAVAILABLE,
-                    TechServicesRoleAssignmentException.Reason.DOWNSTREAM_UNAVAILABLE, cause);
-        }
-        if (downstreamStatus == HttpStatus.BAD_GATEWAY || downstreamStatus == null && cause != null
-                || downstreamStatus != null && !downstreamStatus.is2xxSuccessful()) {
-            return new TechServicesRoleAssignmentException(HttpStatus.BAD_GATEWAY,
-                    TechServicesRoleAssignmentException.Reason.UNEXPECTED_RESPONSE, cause);
-        }
-        return new TechServicesRoleAssignmentException(HttpStatus.BAD_GATEWAY,
-                TechServicesRoleAssignmentException.Reason.UNEXPECTED_RESPONSE, cause);
+                kv("entraOid", entraOid), kv("status", response.getStatusCode()));
     }
 
     @Override

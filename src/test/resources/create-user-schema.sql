@@ -21,7 +21,8 @@ CREATE TABLE app (
     enabled BOOLEAN NOT NULL DEFAULT TRUE,
     entra_app_id VARCHAR(255) UNIQUE,
     entra_oid VARCHAR(255) UNIQUE,
-    security_group_oid VARCHAR(255) NOT NULL UNIQUE
+    security_group_oid VARCHAR(255) NOT NULL UNIQUE,
+    version BIGINT DEFAULT 0
 );
 
 CREATE TABLE app_role (

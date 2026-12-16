@@ -44,6 +44,10 @@ public interface EntraUserCommandRepository extends JpaRepository<EntraUser, UUI
     @Query("SELECT u FROM EntraUser u WHERE lower(u.entraOid) = lower(:entraOid)")
     Optional<EntraUser> findByEntraOidForUpdate(@Param("entraOid") String entraOid);
 
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT u FROM EntraUser u WHERE u.id = :id")
+    Optional<EntraUser> findByIdForUpdate(@Param("id") UUID id);
+
     boolean existsByEmailIgnoreCaseAndIdNot(String email, UUID id);
 
     @Query("SELECT u.id FROM EntraUser u ORDER BY u.id")

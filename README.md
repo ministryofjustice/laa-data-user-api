@@ -132,6 +132,27 @@ also including `BOTH` roles). `/role-restrictions` is paged (`page_number` from 
 restrictions whose assigning and assignable roles are both in active applications; its `app_id` filter and the app
 fields of each item refer to the role being assigned. Lists are capped at 100 applications and 500 roles.
 
+`POST /api/v1/commands/role-assignments/update-restrictions` requires the `user_data.admin` scope and
+`EDIT_LAA_APP_ROLE_ASSIGN_RESTRICTIONS`, declared on `UpdateRoleAssignmentRestrictionsCommand` and enforced by the
+same `@RequiresPermission` ArchUnit-checked mechanism as every other command. `assigningRoleIds` is the complete
+replacement set of roles allowed to assign `assignableRoleId`; an omitted or empty list clears all restrictions for
+that role. Both the assignable role and every assigning role must exist and belong to an active application
+(`AppRoleNotFoundException`, `404`), otherwise the whole request is rejected and the existing restrictions are left
+unchanged. A role cannot be made to assign itself, directly or transitively through existing restrictions
+(`ROLE_ASSIGNMENT_CYCLE`/`SELF_ASSIGNING_ROLE`, `400`); an assigning role whose `userTypeRestriction` is disjoint
+from the assignable role's is also rejected (`CONFLICTING_USER_TYPE_RESTRICTION`, `400`). All validation runs before
+any write, so the update is all-or-nothing and never touches existing profile role assignments. The replacement
+runs in a single transaction; a request that results in the same restriction set as before is a no-op and is not
+logged as a change. Actual restriction changes are logged with the assignable role, the resulting assigning role
+set and the acting user for audit/compliance review. `RoleAssignmentRestrictionCommandService` first acquires a
+global `pg_advisory_xact_lock` keyed on a fixed constant (`RoleAssignmentCommandRepository.lockRestrictionsUpdate`,
+the same native-query advisory-lock pattern as `UserCreationRepository`'s email lock), so every restriction update
+is fully serialized against every other one; this prevents a cycle being assembled from several concurrent
+requests whose individually touched roles don't overlap, which row-level locking on only the touched roles cannot
+catch. It then locks every touched `AppRole` row (target plus every requested assigning role, in one ordered
+query) before any validation read, so concurrent updates to the same target can't commit the union of both
+requested sets.
+
 The User Access Audit CSV export (`GET /api/v1/queries/audit/users/export`) is read-only and requires the
 stricter `user_data.admin` scope (an ArchUnit exception to the usual `user_data.read` requirement for query
 controllers, since it is accepted as a superset of read) plus `EXPORT_AUDIT_DATA`, authorised via
@@ -171,6 +192,20 @@ this component rather than duplicating CSV construction.
 Query service, handler, and controller results are checked recursively for entity
 leakage through collections, wrappers, DTO fields, and projection accessors.
 Tech Services calls intentionally precede database updates; this ordering is unchanged.
+
+`POST /api/v1/commands/apps/update` and `POST /api/v1/commands/apps/reorder` require the
+`user_data.admin` scope and `EDIT_LAA_APP_METADATA` permission (`UpdateAppCommand` and
+`ReorderAppsCommand` both declare `@RequiresPermission(Permission.EDIT_LAA_APP_METADATA)`). `appId`
+is the internal SiLAS app ID. Both operations are DB-only and make no downstream calls. `update`
+accepts optional `description` and `active`; omitted fields are unchanged, `active=false` is applied,
+and an empty `description` is `400`. An unknown `appId` is `404`. `reorder` accepts a full or partial
+list of `appId`/`ordinal` pairs: listed apps receive the supplied zero-based ordinals and apps omitted
+from a partial request keep their existing ordinal; an empty list is a `200` no-op. The full request is
+validated before persistence, so a negative ordinal, a duplicate identical `appId`/`ordinal` pair, the
+same `appId` mapped to conflicting ordinals, or an unknown `appId` all return `400`/`404` with no
+changes made; the same ordinal may still be reused across different `appId`s. Both endpoints return
+`200` with `CommandResult` on success, and subsequent app catalogue reads reflect the change.
+`EDIT_LAA_APP_METADATA` is defined in the `Permission` enum.
 
 ---
 
@@ -456,6 +491,45 @@ Firm and other resource not-found responses remain 404. Profile-list queries con
 inaccessible profiles.
 Security filters and exception advice share the forbidden response type, title, and detail through
 `ForbiddenResponseConstants`; actor-profile diagnostics use named `InvalidActorContextException` factories.
+
+### Audit queries
+
+`GET /api/v1/queries/audit/users/{userEntraObjectId}` (`AuditUserDetailQuery`) and
+`GET /api/v1/queries/audit/users/deleted` (`DeletedUsersAuditQuery`) require the `user_data.admin`
+scope and `VIEW_AUDIT_TABLE`. They are served by `AuditQueryController`, so
+`ArchitectureTest` requires `@RequiresAdminScope` on `AuditQueryController` and `@RequiresReadScope` on every other
+query controller.
+
+- **User detail.** `CanViewAuditUserPolicy` applies the same account-visibility rules as
+  `CanViewAccountPolicy`, using the context loaded by `AuditUserVisibilityPolicyInputResolver`. A target
+  outside the caller's visibility returns 403, and an unknown target returns the same generic 403 so existence is
+  not revealed. Both are decided only after the `VIEW_AUDIT_TABLE` check, and a deactivated actor is denied (403)
+  even if their profile still carries the permissions. `AuditAccessGuard` additionally
+  filters each profile with `CanViewProfilePolicy`, so `profiles` and `profileCount` never include profiles outside
+  the caller's visibility. Visibility is decided from lightweight account and profile rows (`AuditUserAccessRepository`); at most 100 visible
+  profiles are returned (active profile first, then by id), and only those have their roles and offices loaded, while
+  `profileCount` is the full visible count. History is returned newest first (maximum 500 entries), with reason keys read from `entra_description`. `lastLoginDate` is always absent
+  because no last-login data is held; null optional properties on the audit views are omitted from the JSON. The
+  guard also repeats the account-visibility check against the account `AuditUserDetailService` loads, so access
+  revoked after the handler-level check still returns the generic 403.
+- **Deleted users.** `CanViewDeletedUsersAuditPolicy` limits the endpoint to active INTERNAL actors (403
+  otherwise). The existing deletion snapshot in `user_account_status_audit` does not record the deleted user's type or
+  Entra object id, and no schema change is made for this endpoint. Only non-internal users can be deleted through this
+  API, so every deleted record is treated as an EXTERNAL profile: `DeletedUserRecordVisibility` applies
+  `CanViewProfilePolicy` to it, so records are included only when the actor holds `VIEW_EXTERNAL_USER`,
+  and an actor without it receives an empty page without the repository being queried. Because the object id is not
+  retained, `userEntraObjectId` is omitted from each item (it is optional in the spec). Results are paged
+  (`page_number`, `page_size` up to 100) newest deletion first, `email_query` is a case-insensitive "contains" match
+  with `%`, `_` and `\` treated literally, and no matches return 200 with an empty `items` array and page metadata.
+  `deletedBy` is the deleting actor's Entra object id (the stored `status_changed_by` is their `entra_user.id`,
+  resolved for the whole page with one batched lookup after the page query); if that actor no longer exists, or the
+  stored value is not an id, the stored value is returned.
+  Historical snapshots may be incomplete (`user_email` and the delete reason are nullable), so `email`, `name`,
+  `deleteReason` and `deleteReasonLabel` are optional in `DeletedUserAuditView` and omitted when not recorded; a
+  snapshot with no email is listed when `email_query` is absent and never matches a non-blank `email_query`.
+  **Assumption to revisit:** if another application can delete INTERNAL users into the same table, those records would
+  also be treated as EXTERNAL. Retaining the type and object id on deletion would need a shared-schema migration in
+  laa-landing-page.
 
 ### Using existing permissions and policies
 

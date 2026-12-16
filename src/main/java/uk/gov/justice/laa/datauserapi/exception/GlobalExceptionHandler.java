@@ -203,36 +203,18 @@ public class GlobalExceptionHandler {
         return problemResponse(HttpStatus.CONFLICT, problem);
     }
 
-    @ExceptionHandler(UserProfileCreationConflictException.class)
-    public ResponseEntity<ProblemDetail> handleUserProfileCreationConflict(
-            UserProfileCreationConflictException ex, HttpServletRequest request) {
-        log.warn("User profile creation conflicts with current state",
+    @ExceptionHandler(RoleManagementOwnershipChangedException.class)
+    public ResponseEntity<ProblemDetail> handleRoleManagementOwnershipChanged(
+            RoleManagementOwnershipChangedException ex, HttpServletRequest request) {
+        log.warn("Role management profile ownership changed",
                 ExceptionLogFields.exceptionGroup(ex), ExceptionLogFields.exceptionReason(ex),
-                kv("reason", ex.reason()), kv("requestUri", request.getRequestURI()), ex);
+                kv("requestUri", request.getRequestURI()), ex);
         ProblemDetail problem = new ProblemDetail(
                 URI.create("https://silas.laa.gov.uk/errors/conflict"),
-                "Conflict",
-                HttpStatus.CONFLICT.value(),
+                "Conflict", HttpStatus.CONFLICT.value(),
                 "The request conflicts with the current resource state.",
-                URI.create(request.getRequestURI()),
-                null);
+                URI.create(request.getRequestURI()), null);
         return problemResponse(HttpStatus.CONFLICT, problem);
-    }
-
-    @ExceptionHandler(UserProfileAssignmentException.class)
-    public ResponseEntity<ProblemDetail> handleUserProfileAssignment(
-            UserProfileAssignmentException ex, HttpServletRequest request) {
-        log.warn("User profile role or office assignment rejected",
-                ExceptionLogFields.exceptionGroup(ex), ExceptionLogFields.exceptionReason(ex),
-                kv("reason", ex.reason()), kv("requestUri", request.getRequestURI()), ex);
-        ProblemDetail problem = new ProblemDetail(
-                URI.create("https://silas.laa.gov.uk/errors/invalid-assignment"),
-                "Unprocessable Entity",
-                HttpStatus.UNPROCESSABLE_ENTITY.value(),
-                "One or more role or office assignments are invalid.",
-                URI.create(request.getRequestURI()),
-                null);
-        return problemResponse(HttpStatus.UNPROCESSABLE_ENTITY, problem);
     }
 
     @ExceptionHandler(ReferenceDataNotFoundException.class)
@@ -471,6 +453,28 @@ public class GlobalExceptionHandler {
                 : Optional.empty();
     }
 
+    @ExceptionHandler(ConcurrentModificationException.class)
+    public ResponseEntity<ProblemDetail> handleConcurrentModification(
+            ConcurrentModificationException ex,
+            HttpServletRequest request) {
+        log.warn("Request conflicts with a concurrent modification",
+                ExceptionLogFields.exceptionGroup(ex), ExceptionLogFields.exceptionReason(ex),
+                kv("exceptionMessage", ex.getMessage()),
+                kv("requestUri", request.getRequestURI()),
+                ex);
+
+        ProblemDetail problem = new ProblemDetail(
+                URI.create("https://silas.laa.gov.uk/errors/conflict"),
+                "Conflict",
+                HttpStatus.CONFLICT.value(),
+                "The application was modified by another request. Please retry.",
+                URI.create(request.getRequestURI()),
+                null
+        );
+
+        return problemResponse(HttpStatus.CONFLICT, problem);
+    }
+
     @ExceptionHandler({UserAlreadyDeactivatedException.class, UserNotDeactivatedException.class})
     public ResponseEntity<ProblemDetail> handleUserAccountStatusConflict(
             RuntimeException ex,
@@ -624,34 +628,50 @@ public class GlobalExceptionHandler {
         return internalServerErrorResponse(request);
     }
 
-    @ExceptionHandler(TechServicesRoleAssignmentException.class)
-    public ResponseEntity<ProblemDetail> handleTechServicesRoleAssignmentFailure(
-            TechServicesRoleAssignmentException ex, HttpServletRequest request) {
-        HttpStatus status = ex.status();
-        if (status.is5xxServerError()) {
-            log.error("Tech Services role synchronisation failed",
+    @ExceptionHandler(RoleManagementDownstreamException.class)
+    public ResponseEntity<ProblemDetail> handleRoleManagementDownstreamFailure(
+            RoleManagementDownstreamException ex, HttpServletRequest request) {
+        log.error("Tech Services role update failed",
                     ExceptionLogFields.exceptionGroup(ex), ExceptionLogFields.exceptionReason(ex),
-                    kv("reason", ex.reason()), kv("status", status.value()),
-                    kv("requestUri", request.getRequestURI()), ex);
-        } else {
-            log.warn("Tech Services role synchronisation rejected",
-                    ExceptionLogFields.exceptionGroup(ex), ExceptionLogFields.exceptionReason(ex),
-                    kv("reason", ex.reason()), kv("status", status.value()),
-                    kv("requestUri", request.getRequestURI()), ex);
-        }
-        String detail = switch (status) {
-            case GATEWAY_TIMEOUT -> "Tech Services did not respond in time.";
-            case SERVICE_UNAVAILABLE -> "Tech Services is unavailable.";
-            default -> "Tech Services returned an unexpected response.";
-        };
+                    kv("status", ex.status().value()), kv("requestUri", request.getRequestURI()), ex);
         ProblemDetail problem = new ProblemDetail(
-                URI.create("https://silas.laa.gov.uk/errors/" + status.value()),
-                status.getReasonPhrase(),
-                status.value(),
-                detail,
+                URI.create("https://silas.laa.gov.uk/errors/downstream-error"),
+                ex.status().getReasonPhrase(),
+                ex.status().value(),
+                "The identity provider could not complete the role update.",
                 URI.create(request.getRequestURI()),
                 null);
-        return problemResponse(status, problem);
+        return problemResponse(ex.status(), problem);
+    }
+
+    @ExceptionHandler(RoleManagementRequestException.class)
+    public ResponseEntity<ProblemDetail> handleRoleManagementRequest(
+            RoleManagementRequestException ex, HttpServletRequest request) {
+        log.warn("Role management request has invalid structure",
+                ExceptionLogFields.exceptionGroup(ex), ExceptionLogFields.exceptionReason(ex),
+                kv("requestUri", request.getRequestURI()), ex);
+        ProblemDetail problem = new ProblemDetail(
+                URI.create("https://silas.laa.gov.uk/errors/validation-error"),
+                "Validation Error", HttpStatus.BAD_REQUEST.value(),
+                "The role management request has an invalid structure.",
+                URI.create(request.getRequestURI()), null);
+        return problemResponse(HttpStatus.BAD_REQUEST, problem);
+    }
+
+    @ExceptionHandler(RoleManagementValidationException.class)
+    public ResponseEntity<ProblemDetail> handleRoleManagementValidation(
+            RoleManagementValidationException ex, HttpServletRequest request) {
+        log.warn("Role management request failed validation",
+                    ExceptionLogFields.exceptionGroup(ex), ExceptionLogFields.exceptionReason(ex),
+                    kv("requestUri", request.getRequestURI()), ex);
+        ProblemDetail problem = new ProblemDetail(
+                URI.create("https://silas.laa.gov.uk/errors/validation-error"),
+                "Validation Error",
+                HttpStatus.UNPROCESSABLE_ENTITY.value(),
+                "One or more roles or applications are not valid for this profile.",
+                URI.create(request.getRequestURI()),
+                null);
+        return problemResponse(HttpStatus.UNPROCESSABLE_ENTITY, problem);
     }
 
     @ExceptionHandler(CcmsNotificationException.class)
