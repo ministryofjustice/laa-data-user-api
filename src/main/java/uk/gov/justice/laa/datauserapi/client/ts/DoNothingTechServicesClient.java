@@ -9,6 +9,9 @@ import uk.gov.justice.laa.datauserapi.dto.EntraUserDto;
 import java.util.Set;
 import org.springframework.http.HttpStatus;
 import uk.gov.justice.laa.datauserapi.exception.CreateUserException;
+import uk.gov.justice.laa.datauserapi.exception.TechServicesRoleAssignmentException;
+
+import java.util.Set;
 
 @Slf4j
 public class DoNothingTechServicesClient implements TechServicesClient {
@@ -43,6 +46,12 @@ public class DoNothingTechServicesClient implements TechServicesClient {
     @Override
     public void deleteRoleAssignment(EntraUserDto entraUser) {
 
+    }
+
+    @Override
+    public void updateRoleAssignment(String entraOid, Set<String> securityGroupIds) {
+        throw new TechServicesRoleAssignmentException(HttpStatus.SERVICE_UNAVAILABLE,
+                TechServicesRoleAssignmentException.Reason.DOWNSTREAM_UNAVAILABLE, null);
     }
 
     @Override
