@@ -18,6 +18,7 @@ import uk.gov.justice.laa.datauserapi.contracts.domain.FirmType;
 import uk.gov.justice.laa.datauserapi.contracts.domain.UserType;
 import uk.gov.justice.laa.datauserapi.dto.AuthenticatedAppRole;
 import uk.gov.justice.laa.datauserapi.dto.AuthenticatedEntraUser;
+import uk.gov.justice.laa.datauserapi.exception.UserNotFoundException;
 import uk.gov.justice.laa.datauserapi.dto.AuthenticatedUserProfile;
 import uk.gov.justice.laa.datauserapi.entity.App;
 import uk.gov.justice.laa.datauserapi.entity.AppRole;
@@ -185,6 +186,19 @@ class CreateUserProfileServiceTest {
     }
 
     @Test
+    void rejectsRoleWithEmptyFirmTypeRestriction() {
+        AppRole selectedRole = role(UUID.randomUUID(), "new-group", false, null, new FirmType[]{});
+        when(appRoleRepository.findAllWithAppsByIdIn(Set.of(selectedRole.getId()))).thenReturn(List.of(selectedRole));
+
+        assertThatThrownBy(() -> service.create(command(List.of(selectedRole.getId()), null, null), actor(Set.of())))
+                .isInstanceOfSatisfying(UserProfileAssignmentException.class,
+                        ex -> assertThat(ex.reason()).isEqualTo(
+                                UserProfileAssignmentException.Reason.ROLE_FIRM_TYPE_RESTRICTION));
+
+        verifyNoInteractions(techServicesClient);
+    }
+
+    @Test
     void rejectsRoleRestrictedToAnotherFirmType() {
         AppRole selectedRole = role(UUID.randomUUID(), "new-group", false,
                 null, new FirmType[]{FirmType.ADVOCATE});
@@ -220,6 +234,19 @@ class CreateUserProfileServiceTest {
                 .isInstanceOfSatisfying(UserProfileCreationConflictException.class,
                         ex -> assertThat(ex.reason()).isEqualTo(
                                 UserProfileCreationConflictException.Reason.USER_NOT_MULTI_FIRM));
+
+        verifyNoInteractions(firmRepository, profileRepository, techServicesClient, persistenceService);
+    }
+
+    @Test
+    void returnsGenericNotFoundForNonMultiFirmUserWhenActorIsExternal() {
+        user.setMultiFirmUser(false);
+        AuthenticatedEntraUser externalActor = AuthenticatedEntraUser.builder().entraOid(ACTOR_OID.toString())
+                .activeProfile(AuthenticatedUserProfile.builder().activeProfile(true)
+                        .userType(UserType.EXTERNAL).build()).build();
+
+        assertThatThrownBy(() -> service.create(command(null, false, null), externalActor))
+                .isInstanceOf(UserNotFoundException.class);
 
         verifyNoInteractions(firmRepository, profileRepository, techServicesClient, persistenceService);
     }

@@ -72,6 +72,10 @@ public class CreateUserProfileService {
         EntraUser user = userRepository.findByEntraOid(command.userEntraObjectId().toString())
                 .orElseThrow(() -> new UserNotFoundException(command.userEntraObjectId()));
         if (!user.isMultiFirmUser()) {
+            if (isExternalActor(actor)) {
+                // Same generic 403 as a missing user so external actors cannot probe for inaccessible users.
+                throw new UserNotFoundException(command.userEntraObjectId());
+            }
             throw new UserProfileCreationConflictException(
                     UserProfileCreationConflictException.Reason.USER_NOT_MULTI_FIRM);
         }
@@ -174,6 +178,10 @@ public class CreateUserProfileService {
     }
 
     private boolean allows(FirmType[] restrictions, FirmType type) {
-        return restrictions == null || restrictions.length == 0 || Arrays.asList(restrictions).contains(type);
+        return restrictions == null || type != null && Arrays.asList(restrictions).contains(type);
+    }
+
+    private static boolean isExternalActor(AuthenticatedEntraUser actor) {
+        return actor.activeProfile() == null || actor.activeProfile().userType() != UserType.INTERNAL;
     }
 }
