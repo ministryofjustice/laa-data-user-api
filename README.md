@@ -19,6 +19,16 @@ export GITHUB_ACTOR="<your-github-username>"
 export GITHUB_TOKEN="<your-personal-access-token>"
 ```
 
+### Checking the dev IP allowlist
+
+With `kubectl` configured for the live Cloud Platform cluster and permission to read the dev ingress, run:
+
+```bash
+python3 .github/scripts/check_dev_allowlist.py
+```
+
+Enter an IP address when prompted, or pass it as an argument. The script reads the deployed ingress annotation, not the current source allowlist. It exits with 0 for an allowed address, 1 for a disallowed address, and 2 on error. This checks only the ingress IP allowlist; other controls may still reject a request, and the IP must be the client address as seen by the ingress.
+
 ---
 
 ## Running Locally
