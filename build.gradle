@@ -59,11 +59,11 @@ dependencyManagement {
         }
 
         // Snyk: jackson-databind (critical/high/medium), jackson-core (high/medium)
-        dependencySet(group: 'com.fasterxml.jackson.core', version: '2.23.0') {
+        dependencySet(group: 'com.fasterxml.jackson.core', version: '2.23.1') {
             entry 'jackson-databind'
             entry 'jackson-core'
         }
-        dependencySet(group: 'tools.jackson.core', version: '3.3.0') {
+        dependencySet(group: 'tools.jackson.core', version: '3.3.1') {
             entry 'jackson-databind'
             entry 'jackson-core'
         }
