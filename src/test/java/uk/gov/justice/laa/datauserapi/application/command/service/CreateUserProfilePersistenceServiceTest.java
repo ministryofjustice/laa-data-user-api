@@ -24,6 +24,7 @@ import uk.gov.justice.laa.datauserapi.entity.AppRole;
 import uk.gov.justice.laa.datauserapi.entity.EntraUser;
 import uk.gov.justice.laa.datauserapi.entity.Firm;
 import uk.gov.justice.laa.datauserapi.entity.UserProfile;
+import uk.gov.justice.laa.datauserapi.exception.UserProfileAssignmentException;
 import uk.gov.justice.laa.datauserapi.exception.UserProfileCreationConflictException;
 import uk.gov.justice.laa.datauserapi.model.InvitationStatus;
 
@@ -139,6 +140,20 @@ class CreateUserProfilePersistenceServiceTest {
         assertThat(saved.getValue().getAppRoles()).containsExactly(role);
         assertThat(saved.getValue().isLastCcmsSyncSuccessful()).isFalse();
         verify(eventPublisher).publishEvent(new CreatedProfileCcmsSyncEvent(PROFILE_ID, ACTOR_OID));
+    }
+
+    @Test
+    void rejectsRoleWhoseAppWasDisabledAfterInitialValidation() {
+        App app = App.builder().id(UUID.randomUUID()).enabled(false).securityGroupOid("group").build();
+        AppRole role = AppRole.builder().id(UUID.randomUUID()).name("role").description("role")
+                .roleIdentifier("role").app(app).build();
+        when(appRoleRepository.findAllWithAppsByIdIn(Set.of(role.getId()))).thenReturn(List.of(role));
+
+        assertThatThrownBy(() -> service.createProfile(command(List.of(role.getId())), ACTOR_OID))
+                .isInstanceOfSatisfying(UserProfileAssignmentException.class,
+                        ex -> assertThat(ex.reason()).isEqualTo(UserProfileAssignmentException.Reason.INVALID_ROLE));
+
+        verify(profileRepository, never()).save(any());
     }
 
     @Test

@@ -133,7 +133,8 @@ public class CreateUserProfilePersistenceService {
             return List.of();
         }
         List<AppRole> roles = appRoleRepository.findAllWithAppsByIdIn(roleIds);
-        if (roles.size() != roleIds.size()) {
+        if (roles.size() != roleIds.size()
+                || roles.stream().anyMatch(role -> role.getApp() == null || !role.getApp().isEnabled())) {
             throw new UserProfileAssignmentException(UserProfileAssignmentException.Reason.INVALID_ROLE);
         }
         return roles;
