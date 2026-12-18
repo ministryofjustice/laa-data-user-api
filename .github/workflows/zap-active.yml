@@ -58,7 +58,7 @@ jobs:
         with:
           repository: ministryofjustice/laa-landing-page
           token: ${{ steps.octo_sts.outputs.token }}
-          ref: 1704ab9d8836e3ab9ed189f945298dca738604da
+          ref: 03754245f3c283a1799f9f58fae1f426fb25a302
           path: shared-schema
           sparse-checkout: src/main/resources/db/changelog
           persist-credentials: false
