@@ -60,6 +60,25 @@ public class CcmsRoleSyncService {
         }
     }
 
+    @Async("ccmsRoleSyncExecutor")
+    public void syncProfileAsync(UUID profileId, String actorOid) {
+        try {
+            CcmsProfileSyncOutcome outcome = profileService.syncProfile(profileId, actorOid);
+            if (outcome == CcmsProfileSyncOutcome.SUCCESS || outcome == CcmsProfileSyncOutcome.SKIPPED) {
+                log.info("New profile CCMS sync completed",
+                        kv("userProfileId", profileId), kv("actorEntraOid", actorOid), kv("outcome", outcome));
+            } else {
+                log.warn("New profile CCMS sync completed with failure",
+                        kv("exception_group", "ccms_background_sync"), ExceptionLogFields.exceptionReason(outcome),
+                        kv("userProfileId", profileId), kv("actorEntraOid", actorOid), kv("outcome", outcome));
+            }
+        } catch (RuntimeException ex) {
+            log.error("New profile CCMS sync failed unexpectedly",
+                    ExceptionLogFields.exceptionGroup(ex), ExceptionLogFields.exceptionReason(ex),
+                    kv("userProfileId", profileId), kv("actorEntraOid", actorOid), ex);
+        }
+    }
+
     private CcmsProfileSyncOutcome syncProfile(UUID profileId, String actorOid) {
         try {
             return profileService.syncProfile(profileId, actorOid);

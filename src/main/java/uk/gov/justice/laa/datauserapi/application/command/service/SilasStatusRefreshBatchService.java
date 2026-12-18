@@ -93,7 +93,7 @@ public class SilasStatusRefreshBatchService {
         return user.isActive() ? UserAccountStatus.ACTIVE : UserAccountStatus.DEACTIVATED;
     }
 
-    private UserProfileSilasStatus calculateProfileStatus(UserProfile profile) {
+    public UserProfileSilasStatus calculateProfileStatus(UserProfile profile) {
         boolean internal = profile.getUserType() == UserType.INTERNAL;
         if (!internal && profile.getEntraUser().getInvitationStatus() != InvitationStatus.VERIFICATION_SUCCESS) {
             return UserProfileSilasStatus.ACTIVATION_REQUIRED;
