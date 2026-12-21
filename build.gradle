@@ -1,6 +1,7 @@
 plugins {
     id 'uk.gov.justice.service.laa.laa-java-gradle-plugin' version '4.1.1'
     id 'uk.gov.justice.service.laa.laa-spring-boot-gradle-plugin' version '4.1.1'
+    id 'org.springframework.boot' version '4.1.4' apply false
     id "io.sentry.jvm.gradle" version "6.28.0"
 }
 
@@ -37,18 +38,13 @@ repositories {
 
 dependencyManagement {
     imports {
+        // Override the older Spring Boot BOM imported by the LAA plugin.
+        mavenBom 'org.springframework.boot:spring-boot-dependencies:4.1.4'
         // Snyk: Netty HTTP/3 and QUIC vulnerabilities
         mavenBom 'io.netty:netty-bom:4.2.22.Final'
     }
 
     dependencies {
-        // CVE-2026-76183
-        dependencySet(group: 'org.apache.tomcat.embed', version: '11.0.29') {
-            entry 'tomcat-embed-core'
-            entry 'tomcat-embed-el'
-            entry 'tomcat-embed-websocket'
-        }
-
         // SNYK-JAVA-IONETTY-21755444
         dependency 'io.netty:netty-tcnative-boringssl-static:2.0.86.Final'
 
